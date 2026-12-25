@@ -157,7 +157,7 @@ function askUpdate () {
 function askLink () {
   const go = () => { const v = i.value.trim(); if (!v) return; closeModal(); /^magnet:|\.torrent($|\?)/i.test(v) ? addTorrent(v) : quiet(call('openUrl', v)) }
   const i = el('input', { type: 'text', placeholder: 'magnet:?xt=…  or  https://…', 'aria-label': 'Link', onkeydown: e => { e.stopPropagation(); if (e.key === 'Enter') go(); if (e.key === 'Escape') closeModal() } })
-  modal(el('h2', {}, 'Open a link or torrent'), el('p', {}, 'Paste a magnet link, a .torrent address or a direct video link. Torrents start playing while they download. You can also drop a .torrent file on the window.'), i, el('div', { class: 'foot' }, btn('Cancel', closeModal), btn('Open', go, 'main'))); quiet(call('clipboard')).then(t => { if (/^magnet:\?|^https?:\/\/\S+$/i.test((t || '').trim())) { i.value = t.trim(); i.select() } })
+  modal(el('h2', {}, 'Open a link or torrent'), el('p', {}, 'Paste a magnet link, a .torrent address or a direct video link. Torrents start playing while they download. You can also drop a .torrent file on the window.'), i, el('div', { class: 'foot' }, btn('Cancel', closeModal), btn('Open', go, 'main'))); quiet(call('torrentWarm')); quiet(call('clipboard')).then(t => { if (/^magnet:\?|^https?:\/\/\S+$/i.test((t || '').trim())) { i.value = t.trim(); i.select() } })
 }
 let tpend = null
 async function addTorrent (src) {

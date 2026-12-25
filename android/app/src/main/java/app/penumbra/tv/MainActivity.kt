@@ -90,7 +90,7 @@ class MainActivity : Activity() {
     App.scope.launch {
       try {
         val o = withContext(Dispatchers.IO) { App.torrents.open(src) { stop } }; if (stop) return@launch; s.closed = null; s.close(); val names = Core.labels(o.files.map { it.name })
-        val go = { f: TorrentFile -> val n = names[o.files.indexOf(f)]; App.scope.launch { try { val u = withContext(Dispatchers.IO) { App.torrents.stream(o, f) }; start(PlayItem("torrent:${o.hash}:${f.index}", u, f.name, n.title, n.sub, o.name, o, f.index)) } catch (e: Exception) { Sheet(this@MainActivity, "This film did not start").note(e.message ?: "").buttons("Close" to {}).show() } }; Unit }
+        val go = { f: TorrentFile -> val n = names[o.files.indexOf(f)]; App.scope.launch { try { val u = withContext(Dispatchers.IO) { App.torrents.stream(o, f, History.at("torrent:${o.hash}:${f.index}")) }; start(PlayItem("torrent:${o.hash}:${f.index}", u, f.name, n.title, n.sub, o.name, o, f.index)) } catch (e: Exception) { Sheet(this@MainActivity, "This film did not start").note(e.message ?: "").buttons("Close" to {}).show() } }; Unit }
         val known = o.files.firstOrNull { it.index == index }
         if (known != null) go(known) else if (o.files.size == 1) go(o.files[0]) else { lateinit var p: Sheet; p = Sheet(this@MainActivity, "Choose a video").choices(o.files.mapIndexed { i, f -> Item(names[i].title, listOf(names[i].sub, bytes(f.size)).filter { it.isNotEmpty() }.joinToString("  "), R.drawable.i_film) { p.close(); go(f) } }).show() }
       } catch (e: Exception) { s.closed = null; s.close(); if (!stop) Sheet(this@MainActivity, "This torrent did not open").note(e.message ?: "").buttons("Close" to {}).show() }
@@ -104,7 +104,9 @@ class MainActivity : Activity() {
       "content" -> if (i.type == "application/x-bittorrent" || u.path?.endsWith(".torrent") == true) App.scope.launch { try { val f = withContext(Dispatchers.IO) { val f = File(cacheDir, "in.torrent"); contentResolver.openInputStream(u)!!.use { s -> f.outputStream().use { s.copyTo(it) } }; f }; torrent(f.path) } catch (_: Exception) { toast("The torrent file could not be read") } }
         else try { val fd = contentResolver.openFileDescriptor(u, "r")!!.detachFd(); val n = u.lastPathSegment?.substringAfterLast('/') ?: "Video"; start(PlayItem(u.toString(), "fd://$fd", n, n, "")) } catch (_: Exception) { toast("This video could not be opened") } }
   }
+  private fun warm() { App.scope.launch(Dispatchers.IO) { App.torrents.warm() } }
   private fun askLink() {
+    warm()
     val e = EditText(this).apply { hint = "magnet:?xt=…  or  https://…"; setTextColor(Color.WHITE); setHintTextColor(Ui.DIM); textSize = 16f; background = Ui.round(Ui.RAISE, dp(6).toFloat()); setPadding(dp(14), dp(12), dp(14), dp(12)); maxLines = 3; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_GO }
     lateinit var s: Sheet; s = Sheet(this, "Open a link or torrent").note("Typing with a remote is slow. \"Send from phone\" lets you paste the link on your phone instead.").view(e).buttons("Open" to { openLink(e.text.toString()) }, "Send from phone" to { sendFromPhone() }, "Cancel" to {}); e.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_GO) { s.close(); openLink(e.text.toString()); true } else false }; s.show()
   }
@@ -158,7 +160,7 @@ class MainActivity : Activity() {
     flip("keepTorrents", "Keep downloaded files", "Off deletes the film when you stop watching, so the TV does not fill up."), Item("Upload limit", value = "${Settings.i("upload")} KB/s") { val o = listOf(50, 200, 500, 1000, 3000); pick("Upload limit", o.map { "$it KB/s" }, o.indexOf(Settings.i("upload"))) { Settings["upload"] = o[it]; toast("Used the next time Penumbra starts") } },
     Item("Penumbra", head = true),
     flip("updates", "Look for a new version at the start"), Item("Check for updates now", "You have version ${BuildConfig.VERSION_NAME}") { App.scope.launch { try { if (App.updater.check()) askUpdate() else toast("You have the newest version") } catch (_: Exception) { toast("GitHub could not be reached") } } },
-    Item("Clear the watch history") { Sheet(this, "Clear the watch history?").note("Penumbra forgets what you watched and where you stopped.").buttons("Clear" to { History.clear(); toast("Cleared") }, "Cancel" to {}).show() },
+    Item("Clear the watch history") { Sheet(this, "Clear the watch history?").note("Penumbra forgets what you watched and where you stopped.").buttons("Clear" to { History.clear(); App.torrents.forget(); toast("Cleared") }, "Cancel" to {}).show() },
     Item("About", "Playback by mpv and FFmpeg. Torrents by libtorrent. Anime4K by bloc97. Free software under the GPL, source on github.com/Bogg96/penumbra"))
   private var langNames = mapOf("ro" to "Romanian", "en" to "English")
   private fun chooseLangs() { App.scope.launch { langNames = Core.langs(); fun draw() { lateinit var s: Sheet; val cur = Settings.langs(); val l = cur + langNames.keys.filter { it !in cur }; s = Sheet(this@MainActivity, "Subtitle languages").note("The first one you pick is tried first.").choices(l.map { k -> Item(langNames[k] ?: k, value = cur.indexOf(k).let { if (it >= 0) "${it + 1}" else null }) { val n = if (k in cur) cur - k else cur + k; if (n.isNotEmpty()) { Settings["subLangs"] = n.joinToString(","); s.closed = null; s.close(); draw() } } }); s.closed = { reload(); keep("Languages") }; s.show() }; draw() } }

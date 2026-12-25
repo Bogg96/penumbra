@@ -20,7 +20,7 @@ class App : Application() {
     lateinit var me: App; private set
     val main = Handler(Looper.getMainLooper())
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    val torrents by lazy { Torrents(File(me.filesDir, "Torrents")) { me.getExternalFilesDirs(null).filterNotNull().drop(1).map { File(it, "Torrents") } } }
+    val torrents by lazy { Torrents(File(me.filesDir, "Torrents"), File(me.filesDir, "known")) { me.getExternalFilesDirs(null).filterNotNull().drop(1).map { File(it, "Torrents") } } }
     val updater by lazy { Updater(me) }
     fun ui(f: () -> Unit) { if (Looper.myLooper() == Looper.getMainLooper()) f() else main.post(f) }
   }
@@ -54,6 +54,8 @@ object History {
     try { val a = JSONArray(file.readText()); for (i in 0 until a.length()) { val x = a.getJSONObject(i); val w = Watched(x.getString("k"), x.getString("t"), x.optString("s"), x.optDouble("p", 0.0), x.optDouble("d", 0.0), x.optLong("w"), x.optBoolean("n"), x.optString("m").ifEmpty { null }); m[w.key] = w } } catch (_: Exception) {}
   }
   fun get(k: String) = m[k]
+  /** Where this will continue, from 0 to 1. */
+  fun at(k: String): Double = m[k]?.takeIf { Settings.b("resume") && !it.seen && it.pos > 20 && it.dur > 0 }?.let { it.pos / it.dur } ?: 0.0
   fun put(w: Watched) { m[w.key] = w; save() }
   fun remove(k: String) { m.remove(k); save() }
   fun clear() { m.clear(); save() }

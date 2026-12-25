@@ -299,8 +299,9 @@ function tor (t, m = {}) {
   return new Promise((ok, no) => { const id = ++tid; twait.set(id, [ok, no]); tw.postMessage({ ...m, t, id }) })
 }
 let torList = []; const torDir = () => S.torrent.dir || path.join(app.getPath('downloads'), 'Penumbra')
-async function torrentAdd (src) { return tor('add', { src, dir: torDir(), up: S.torrent.upKBps }) }
-async function torrentPlay (hash, i, info, src) { const r = await tor('play', { hash, i }); torDone = false; queue = [r.url]; await play(r.url, { kind: 'torrent', name: r.name, disk: r.disk, torrent: { hash, i, src }, key: r.url }); return r }
+const torState = path.join(DATA, 'torrents')
+async function torrentAdd (src) { return tor('add', { src, dir: torDir(), up: S.torrent.upKBps, state: torState }) }
+async function torrentPlay (hash, i, info, src) { const h = S.general.resume && Object.values(store.h).find(x => x.torrent && x.torrent.hash === hash && x.torrent.i === i); const r = await tor('play', { hash, i, at: h && h.dur && h.pos > 30 ? h.pos / h.dur : 0, helper: WIN && fs.existsSync(HDRCTL) ? HDRCTL : null }); torDone = false; queue = [r.url]; await play(r.url, { kind: 'torrent', name: r.name, disk: r.disk, torrent: { hash, i, src }, key: r.url }); return r }
 
 // ---------- thumbnails ----------
 const id = (p, st) => crypto.createHash('sha1').update(p + '|' + st.size + '|' + Math.round(st.mtimeMs)).digest('hex')
@@ -394,7 +395,8 @@ const API = {
   importMpv: async () => { const r = importMpv(path.join(app.getPath('appData'), 'mpv', 'mpv.conf'), S); store.save(); applyPicture(); applySubs(); return { settings: S, count: r ? r.length : 0, found: !!r } },
   open: (l, o) => open(l, o), openUrl: u => open(u.trim()), list, places, recent, thumb: thumbFor, seekThumb: t => seekThumb.at(t), queue: () => queue.map(p => ({ path: p, ...names.label(p), hist: histOf(p) })), jump: p => play(p), step, stop,
   replay: async h => { if (h.torrent && (!h.thumb || h.torrent.src)) { const i = await torrentAdd(h.torrent.src || h.torrent.hash); return torrentPlay(i.hash, h.torrent.i, i, h.torrent.src) } return open(h.path) },
-  forget: k => { delete store.h[k]; store.saveHistory(); return recent() }, clearHistory: () => { store.h = {}; store.saveHistory() }, markSeen: (p, v) => { store.h[p] = { ...(store.h[p] || { path: p, title: names.label(p).title, sub: names.label(p).sub, dur: 0 }), seen: v, pos: 0, when: store.h[p]?.when || 0 }; store.saveHistory() },
+  torrentWarm: () => tor('warm', { state: torState, up: S.torrent.upKBps }),
+  forget: k => { const t = store.h[k]?.torrent; if (t && !torList.some(x => x.hash === t.hash)) tor('forget', { hash: t.hash, state: torState }).catch(() => {}); delete store.h[k]; store.saveHistory(); return recent() }, clearHistory: () => { store.h = {}; if (!torList.length) fs.rmSync(torState, { recursive: true, force: true }); store.saveHistory() }, markSeen: (p, v) => { store.h[p] = { ...(store.h[p] || { path: p, title: names.label(p).title, sub: names.label(p).sub, dur: 0 }), seen: v, pos: 0, when: store.h[p]?.when || 0 }; store.saveHistory() },
   pickFiles: async () => { const r = await dialog.showOpenDialog(ui, { title: 'Open video', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Video', extensions: [...names.VIDEO, 'torrent'] }, { name: 'All files', extensions: ['*'] }] }); if (!r.canceled) open(r.filePaths) },
   pickSub: async () => { const r = await dialog.showOpenDialog(ui, { title: 'Open subtitle', defaultPath: cur.kind === 'file' ? path.dirname(cur.src) : undefined, properties: ['openFile'], filters: [{ name: 'Subtitles', extensions: ['srt', 'ass', 'ssa', 'sub', 'idx', 'vtt', 'sup', 'smi', 'txt'] }] }); if (!r.canceled) await addSub(r.filePaths[0], { select: true }) },
   pickFolder: async t => { const r = await dialog.showOpenDialog(ui, { title: t || 'Choose a folder', properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0] },

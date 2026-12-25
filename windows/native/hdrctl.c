@@ -13,6 +13,11 @@ typedef struct { DISPLAYCONFIG_DEVICE_INFO_HEADER h; UINT32 value; UINT32 enc; U
 static void hdr(DISPLAYCONFIG_DEVICE_INFO_HEADER *h, int type, int size, LUID a, UINT32 id) { h->type = type; h->size = size; h->adapterId = a; h->id = id; }
 int main(int argc, char **argv) {
     const char *op = argc > 1 ? argv[1] : "status";
+    if (!strcmp(op, "sparse")) { /* a file whose empty parts take no space and need no filling */
+        int n = 0; LPWSTR *a = CommandLineToArgvW(GetCommandLineW(), &n); DWORD got = 0; if (!a || n < 3) return 1;
+        HANDLE f = CreateFileW(a[2], GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL); if (f == INVALID_HANDLE_VALUE) return 2;
+        BOOL ok = DeviceIoControl(f, 0x900C4 /* FSCTL_SET_SPARSE */, NULL, 0, NULL, 0, &got, NULL); CloseHandle(f); return ok ? 0 : 3;
+    }
     HWND w = argc > 2 ? (HWND)(ULONG_PTR)strtoull(argv[2], NULL, 10) : NULL;
     if (!strcmp(op, "tree")) { /* diagnosis: every window inside ours, topmost first */
         for (HWND c = w ? GetWindow(w, GW_CHILD) : NULL; c; c = GetWindow(c, GW_HWNDNEXT)) {

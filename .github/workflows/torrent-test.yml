@@ -1,0 +1,16 @@
+name: Try torrents on Windows
+on: { workflow_dispatch: {}, push: { branches: [tv-test] } }
+permissions: { contents: read }
+jobs:
+  start-time:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }
+      - shell: bash
+        run: |
+          cd windows; npm ci --omit=dev --ignore-scripts --no-audit --no-fund; cp stubs/webrtc.js node_modules/webrtc-polyfill/index.js
+          gcc -O2 -s -o hdrctl.exe native/hdrctl.c -ldxgi -ldxguid -luser32 -lgdi32 -lshell32; cd ..
+          git show v1.1.0:windows/torrent-worker.mjs > windows/old-worker.mjs || git show c3b685c:windows/torrent-worker.mjs > windows/old-worker.mjs
+          echo "== version 1.1.0"; timeout 400 node tools/torrent-test.mjs windows/old-worker.mjs "" 6 || true
+          echo "== now"; timeout 400 node tools/torrent-test.mjs windows/torrent-worker.mjs "$PWD/windows/hdrctl.exe" 6 20

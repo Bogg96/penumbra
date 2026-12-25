@@ -157,7 +157,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   private fun torrentAgain() = Now.item !== item && Now.item?.torrent === item.torrent
 
   // ---------- news from the engine (these arrive on its own thread) ----------
-  override fun event(id: Int) { App.ui { if (mpv != null) { if (id == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) onLoaded(); if (id == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) say("") } } }
+  override fun event(id: Int) { App.ui { if (mpv != null) { if (id == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) { onLoaded(); if (item.torrent != null) Log.i(TAG, "torrent: film opened after ${System.currentTimeMillis() - App.torrents.began} ms") }; if (id == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) say("") } } }
   override fun eventEndFile(reason: Int, error: Int) { if (reason == MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_ERROR) App.ui { if (mpv != null) { say(""); Sheet(this, "This video did not open").note("The file may be damaged, still incomplete, or not a video.").buttons("Close" to { finish() }).show() } } }
   override fun eventProperty(p: String) { if (p == "sub-text") App.ui { subText.text = "" } }
   override fun eventProperty(p: String, v: Long) { App.ui { if (mpv != null) { if (p == "track-list/count" && openPanel in listOf("subs", "sound")) drawPanel(); if (p == "cache-buffering-state" && buffering) say("Loading $v%") } } }

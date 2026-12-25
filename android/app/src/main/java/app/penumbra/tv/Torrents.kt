@@ -33,6 +33,8 @@ class Torrents(private val dir: File, private val memory: File, private val usb:
     // Ask every tracker at once, and meet many people quickly at the start: waiting for one slow answer is what makes a film start late.
     s.setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true); s.setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true); s.setBoolean(settings_pack.bool_types.smooth_connects.swigValue(), false)
     s.setInteger(settings_pack.int_types.connection_speed.swigValue(), 80); s.setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 80); s.setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 7)
+    // By default the first four pieces are picked at random, and people who do not answer uTP are tried on TCP only after 3 seconds.
+    s.setInteger(settings_pack.int_types.initial_picker_threshold.swigValue(), 0); s.setInteger(settings_pack.int_types.utp_connect_timeout.swigValue(), 1000)
     // The people met last time are the way in, instead of a few well-known doors.
     val p = try { SessionParams(File(memory, "session").readBytes()).also { x -> x.settings = s } } catch (_: Exception) { SessionParams(s) }
     it.start(p); it.startDht(); sm = it
@@ -63,7 +65,7 @@ class Torrents(private val dir: File, private val memory: File, private val usb:
     val ti = h!!.torrentFile(); for (t in trackers) h.addTracker(AnnounceEntry(t))
     if (src.startsWith("magnet:", true)) try { memory.mkdirs(); val f = File(memory, hash.toHex() + ".torrent"); if (!f.exists()) { f.writeBytes(Entry(libtorrent.write_torrent_file(h.swig().get_resume_data(torrent_handle.save_info_dict), libtorrent.getAllow_missing_piece_layer())).bencode()); memory.listFiles { x -> x.name.endsWith(".torrent") }?.sortedByDescending { it.lastModified() }?.drop(100)?.forEach { it.delete() } } } catch (e: Exception) { Log.w(TAG, "torrent", e) }
     Log.i(TAG, "torrent: file list after ${System.currentTimeMillis() - began} ms"); val fs = ti.files(); val all = (0 until fs.numFiles()).map { TorrentFile(it, fs.fileName(it), fs.filePath(it), fs.fileSize(it), fs.fileOffset(it)) }
-    h.prioritizeFiles(Array(all.size) { Priority.IGNORE }); h.unsetFlags(TorrentFlags.AUTO_MANAGED); h.resume()
+    h.prioritizeFiles(Array(all.size) { Priority.IGNORE }); settle { h.filePriorities().all { it == Priority.IGNORE } }; h.unsetFlags(TorrentFlags.AUTO_MANAGED); h.resume()
     val vids = all.filter { Files.isVideo(it.name) && !(it.name.contains("sample", true) && it.size < 300_000_000) }.sortedWith(compareBy(Files.natural) { it.path })
     if (vids.isEmpty()) { s.remove(h); throw Exception("There is no video in this torrent") }
     return Opened(h, hash.toHex(), ti.name(), vids, src, ti.pieceLength(), ti.numPieces(), fs.totalSize(), dir).also { cur = it }
@@ -80,13 +82,25 @@ class Torrents(private val dir: File, private val memory: File, private val usb:
       o.handle.prioritizeFiles(Array(ti.files().numFiles()) { Priority.IGNORE }); o.handle.unsetFlags(TorrentFlags.AUTO_MANAGED); o.handle.resume(); o.dir = other
     }
     file = f; o.handle.clearPieceDeadlines(); for (x in o.files) o.handle.filePriority(x.index, if (x.index == f.index) Priority.DEFAULT else Priority.IGNORE)
-    val last = ((f.offset + f.size - 1) / o.pieceLength).toInt(); val first = (f.offset / o.pieceLength).toInt()
-    // The index of an mkv or mp4 often sits at the very end, so fetch both ends early.
-    for (i in 0..5) if (first + i <= last) o.handle.setPieceDeadline(first + i, 200 * i); for (i in 0..1) if (last - i > first) o.handle.setPieceDeadline(last - i, 400)
-    if (at > 0.005 && at < 0.98) { val c = first + ((last - first) * at).toInt(); for (i in -1..2) if (c + i in first..last) o.handle.setPieceDeadline(c + i, 800 + 200 * (i + 1)) }
+    // The engine carries out the choice of file a moment later, and that would wipe the order set below.
+    settle { o.handle.filePriority(f.index) == Priority.DEFAULT && o.handle.piecePriority((f.offset / o.pieceLength).toInt()) != Priority.IGNORE }
+    // The index of an mkv or mp4 often sits at the very end, so the player needs the start, the end and the place to continue from.
+    val last = ((f.offset + f.size - 1) / o.pieceLength).toInt(); val first = (f.offset / o.pieceLength).toInt(); val n = maxOf(1, ((2L shl 20) + o.pieceLength - 1).div(o.pieceLength).toInt()).coerceAtMost(32)
+    want = ((first until first + n) + (last downTo last - n + 1) + if (at > 0.005 && at < 0.98) (first + ((last - first) * at).toInt()).let { c -> c - n..c + n } else IntRange.EMPTY).filter { it in first..last }.distinct()
+    order(o, f, first)
     val srv = server ?: Http(InetAddress.getByName("127.0.0.1"), 0) { r, out -> serve(r, out) }.also { server = it }
     return "http://127.0.0.1:${srv.port}/${o.hash}/${f.index}/${java.net.URLEncoder.encode(f.name, "UTF-8").replace("+", "%20")}"
   }
+
+  private var want = listOf<Int>()
+  private fun settle(done: () -> Boolean) { var n = 0; while (n++ < 100 && !done()) Thread.sleep(20) }
+  /** The piece the player waits for comes first, then the ones it will ask for soon, then what follows. */
+  @Synchronized private fun order(o: Opened, f: TorrentFile, piece: Int) {
+    val end = ((f.offset + f.size - 1) / o.pieceLength).toInt(); val h = o.handle; h.clearPieceDeadlines(); var t = 0
+    for (i in (listOf(piece) + want).distinct()) if (!h.havePiece(i)) { h.setPieceDeadline(i, t); t += 150 }
+    t += 1000; for (i in piece + 1..minOf(piece + ahead(o), end)) if (i !in want && !h.havePiece(i)) { h.setPieceDeadline(i, t); t += 250 }
+  }
+  private fun ahead(o: Opened) = maxOf(4, (24L shl 20).div(o.pieceLength).toInt()).coerceAtMost(40)
 
   private fun serve(r: Request, out: OutputStream) {
     val o = cur; val f = file; val p = r.path.trim('/').split('/')
@@ -100,8 +114,8 @@ class Torrents(private val dir: File, private val memory: File, private val usb:
     try {
       while (pos <= b) {
         val piece = ((f.offset + pos) / o.pieceLength).toInt()
-        if (piece != ahead) { ahead = piece; if (gen == generation) { val n = maxOf(4, (24L shl 20).div(o.pieceLength).toInt()).coerceAtMost(40); val end = minOf(piece + n, ((f.offset + f.size - 1) / o.pieceLength).toInt()); for (i in piece..end) if (!o.handle.havePiece(i)) o.handle.setPieceDeadline(i, (i - piece) * 250) } }
-        var waited = 0; while (!o.handle.havePiece(piece)) { if (cur !== o || file !== f) return; Thread.sleep(40); waited += 40; if (waited % 4000 == 0) o.handle.setPieceDeadline(piece, 0) }
+        if (piece != ahead) { ahead = piece; if (gen == generation) { if (!o.handle.havePiece(piece) && pos == a) order(o, f, piece) else { val end = minOf(piece + ahead(o), ((f.offset + f.size - 1) / o.pieceLength).toInt()); for (i in piece..end) if (!o.handle.havePiece(i)) o.handle.setPieceDeadline(i, (i - piece) * 250) } } }
+        var waited = 0; while (!o.handle.havePiece(piece)) { if (cur !== o || file !== f) return; Thread.sleep(40); waited += 40; if (waited % 1000 == 0) o.handle.setPieceDeadline(piece, 0); if (waited % 5000 == 0) Log.i(TAG, "torrent: waiting for piece $piece of ${o.pieces}, priority ${o.handle.piecePriority(piece)}") }
         val end = minOf(b + 1, (piece + 1L) * o.pieceLength - f.offset); val x = raf ?: RandomAccessFile(disk, "r").also { raf = it }; x.seek(pos)
         while (pos < end) { val n = x.read(buf, 0, minOf(buf.size.toLong(), end - pos).toInt()); if (n <= 0) { Thread.sleep(50); x.seek(pos); continue }; out.write(buf, 0, n); pos += n }
       }

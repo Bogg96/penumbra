@@ -23,7 +23,7 @@ find node_modules -type d \( -name test -o -name tests -o -name docs -o -name '.
 rm -rf node_modules/onnxruntime-web/lib node_modules/onnxruntime-web/docs node_modules/webtorrent/dist
 R=$O/resources; mkdir -p "$R/app" "$R/bin"; cp -r node_modules "$R/app/"; cd "$H"
 node -e "const p=require('./package.json');p.version='$VER';delete p.devDependencies;require('fs').writeFileSync('$R/app/package.json',JSON.stringify(p,null,1))"
-cp main.js preload.cjs settings.js engine.js picture.js names.js subs.js updater.js sync-worker.mjs torrent-worker.mjs "$R/app/"; cp -r ui vendor "$R/app/"; rm -f "$R/app/ui/icon.svg"
+cp main.js preload.cjs settings.js engine.js picture.js names.js subs.js updater.js cast.js sync-worker.mjs torrent-worker.mjs "$R/app/"; cp -r ui vendor "$R/app/"; rm -f "$R/app/ui/icon.svg"
 unzip -q "$CACHE/engine-1.zip" -d "$R/engine"; cp -r "$ROOT/shaders" licenses "$R/"
 x86_64-w64-mingw32-gcc -O2 -s -municode -o "$R/bin/hdrctl.exe" native/hdrctl.c -ldxgi -ldxguid -luser32 -lgdi32 2>/dev/null || x86_64-w64-mingw32-gcc -O2 -s -o "$R/bin/hdrctl.exe" native/hdrctl.c -ldxgi -ldxguid -luser32 -lgdi32
 mkdir "$W/tool"; cd "$W/tool"; npm init -y >/dev/null; npm i --no-audit --no-fund resedit@3.1.1 >/dev/null

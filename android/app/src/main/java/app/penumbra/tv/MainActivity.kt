@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     fun add(tag: String, name: String, icon: Int, f: () -> Unit) { val v = row(this) { this.tag = tag; isFocusable = true; isClickable = true; background = Ui.focusBg(context, if (screen == tag || (screen == "dir" && root?.path == tag)) Ui.RAISE else 0); setPadding(dp(12), 0, dp(10), 0); contentDescription = name; addView(icon(icon, 20)); addView(text(name, 16f, lines = 1).apply { setTextColor(Ui.ink(Ui.TEXT)); isDuplicateParentStateEnabled = true }, lp(0, WRAP, 1f, l = dp(12))); setOnClickListener { f() } }; rail.addView(v, lp(FILL, dp(44), b = dp(3))) }
     add("recent", "Continue watching", R.drawable.i_clock) { open("recent") }
     for (p in Files.places(this)) add(p.path.path, p.name, p.icon) { withStorage { root = p.path; openDir(p.path) } }
+    App.torrents.kept()?.let { k -> add(k.path, "Downloaded torrents", R.drawable.i_magnet) { root = k; openDir(k) } }
     add("link", "Link or torrent", R.drawable.i_link) { askLink() }; add("phone", "Send from phone", R.drawable.i_phone) { sendFromPhone() }
     rail.addView(View(this), lp(1, 0, 1f)); val u = App.updater; if (u.version != null) add("update", if (u.progress >= 0) "Downloading ${u.progress}%" else "Update to ${u.version}", R.drawable.i_down) { askUpdate() }
     add("settings", "Settings", R.drawable.i_gear) { open("settings") }
@@ -68,7 +69,7 @@ class MainActivity : Activity() {
     job?.cancel()
     when (screen) {
       "recent" -> { title("Continue watching"); val l = History.recent(); show(l.map { w -> Item(w.title, listOf(w.sub, if (w.seen) "Watched" else if (w.dur > 0) "${((w.dur - w.pos) / 60).toInt()} min left" else "").filter { it.isNotEmpty() }.joinToString("  "), if (w.torrent != null) R.drawable.i_magnet else R.drawable.i_film, part = if (w.seen || w.dur <= 0) 0f else (w.pos / w.dur).toFloat(), hold = { forget(w) }) { again(w) } }, "Films you start appear here. Open a USB drive on the left, or send a link from your phone.", focus) }
-      "dir" -> { val d = dir ?: return; title(if (d == root) Files.places(this).firstOrNull { it.path == d }?.name ?: d.name else d.name); job = App.scope.launch {
+      "dir" -> { val d = dir ?: return; title(if (d == root) Files.places(this).firstOrNull { it.path == d }?.name ?: "Downloaded torrents" else d.name); job = App.scope.launch {
         val (dirs, files) = withContext(Dispatchers.IO) { Files.list(d) }; val names = Core.labels(files.map { it.name }); if (dir != d) return@launch
         val l = dirs.map { x -> Item(x.name, icon = R.drawable.i_folder) { openDir(x) } } + files.mapIndexed { i, x -> val n = names[i]; val h = History.get(x.path); Item(n.title, (listOf(n.sub) + n.tags + bytes(x.length()) + if (h?.seen == true) "Watched" else "").filter { it.isNotEmpty() }.joinToString("  "), R.drawable.i_film, part = if (h == null || h.seen || h.dur <= 0) 0f else (h.pos / h.dur).toFloat()) { play(x) } }
         show(l, "No videos in this folder.", if (from != null) dirs.indexOf(from).coerceAtLeast(0) else focus) } }
@@ -88,7 +89,7 @@ class MainActivity : Activity() {
     App.scope.launch {
       try {
         val o = withContext(Dispatchers.IO) { App.torrents.open(src) { stop } }; if (stop) return@launch; s.closed = null; s.close(); val names = Core.labels(o.files.map { it.name })
-        val go = { f: TorrentFile -> val n = names[o.files.indexOf(f)]; try { start(PlayItem("torrent:${o.hash}:${f.index}", App.torrents.stream(o, f), f.name, n.title, n.sub, o.name, o, f.index)) } catch (e: Exception) { toast(e.message ?: "It could not start") } }
+        val go = { f: TorrentFile -> val n = names[o.files.indexOf(f)]; App.scope.launch { try { val u = withContext(Dispatchers.IO) { App.torrents.stream(o, f) }; start(PlayItem("torrent:${o.hash}:${f.index}", u, f.name, n.title, n.sub, o.name, o, f.index)) } catch (e: Exception) { Sheet(this@MainActivity, "This film did not start").note(e.message ?: "").buttons("Close" to {}).show() } }; Unit }
         val known = o.files.firstOrNull { it.index == index }
         if (known != null) go(known) else if (o.files.size == 1) go(o.files[0]) else { lateinit var p: Sheet; p = Sheet(this@MainActivity, "Choose a video").choices(o.files.mapIndexed { i, f -> Item(names[i].title, listOf(names[i].sub, bytes(f.size)).filter { it.isNotEmpty() }.joinToString("  "), R.drawable.i_film) { p.close(); go(f) } }).show() }
       } catch (e: Exception) { s.closed = null; s.close(); if (!stop) Sheet(this@MainActivity, "This torrent did not open").note(e.message ?: "").buttons("Close" to {}).show() }

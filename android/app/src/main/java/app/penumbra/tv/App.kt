@@ -20,7 +20,7 @@ class App : Application() {
     lateinit var me: App; private set
     val main = Handler(Looper.getMainLooper())
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    val torrents by lazy { Torrents(File(me.getExternalFilesDir(null) ?: me.filesDir, "Torrents")) }
+    val torrents by lazy { Torrents(File(me.filesDir, "Torrents")) { me.getExternalFilesDirs(null).filterNotNull().drop(1).map { File(it, "Torrents") } } }
     val updater by lazy { Updater(me) }
     fun ui(f: () -> Unit) { if (Looper.myLooper() == Looper.getMainLooper()) f() else main.post(f) }
   }

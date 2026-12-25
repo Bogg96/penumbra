@@ -16,10 +16,11 @@ import java.net.InetAddress
 
 class TorrentFile(val index: Int, val name: String, val path: String, val size: Long, val offset: Long)
 /** A torrent whose file list is known. */
-class Opened(val handle: TorrentHandle, val hash: String, val name: String, val files: List<TorrentFile>, val source: String, val pieceLength: Int, val pieces: Int, val total: Long, val dir: File)
+class Opened(var handle: TorrentHandle, val hash: String, val name: String, val files: List<TorrentFile>, val source: String, val pieceLength: Int, val pieces: Int, val total: Long, var dir: File)
 class TorrentState(val speed: Int, val peers: Int)
 
-class Torrents(private val dir: File) {
+/** Films go to the TV's own storage. `usb` lists drives to use when a film does not fit there. */
+class Torrents(private val dir: File, private val usb: () -> List<File>) {
   private var sm: SessionManager? = null; private var server: Http? = null; private var cur: Opened? = null; private var file: TorrentFile? = null; @Volatile private var generation = 0
 
   private fun session(): SessionManager = sm ?: SessionManager().also {
@@ -47,7 +48,13 @@ class Torrents(private val dir: File) {
 
   /** Downloads this file first and returns the address the player reads it from. */
   fun stream(o: Opened, f: TorrentFile): String {
-    if (o.dir.usableSpace < f.size / 20) throw Exception("The TV has almost no free space. This file needs ${bytes(f.size)}.")
+    val have = File(o.dir, f.path).let { if (it.exists()) f.size else 0L }
+    if (have == 0L && o.dir.usableSpace < f.size + (200L shl 20)) {
+      val other = usb().onEach { it.mkdirs() }.filter { it.usableSpace > f.size + (200L shl 20) }.maxByOrNull { it.usableSpace } ?: throw Exception("This film needs ${bytes(f.size)}, and the TV has ${bytes(o.dir.usableSpace)} free. Plug in a USB drive with enough space.")
+      val s = session(); val ti = o.handle.torrentFile(); s.remove(o.handle); var n = 0; while (s.find(ti.infoHash())?.isValid == true && n++ < 50) Thread.sleep(100)
+      s.download(ti, other, null, null, null, TorrentFlags.SEQUENTIAL_DOWNLOAD); n = 0; while (n++ < 100) { val h = s.find(ti.infoHash()); if (h != null && h.isValid) { o.handle = h; break }; Thread.sleep(100) }
+      o.handle.prioritizeFiles(Array(ti.files().numFiles()) { Priority.IGNORE }); o.handle.unsetFlags(TorrentFlags.AUTO_MANAGED); o.handle.resume(); o.dir = other
+    }
     file = f; o.handle.clearPieceDeadlines(); for (x in o.files) o.handle.filePriority(x.index, if (x.index == f.index) Priority.DEFAULT else Priority.IGNORE)
     val last = ((f.offset + f.size - 1) / o.pieceLength).toInt(); val first = (f.offset / o.pieceLength).toInt()
     // The index of an mkv or mp4 often sits at the very end, so fetch both ends early.
@@ -82,5 +89,7 @@ class Torrents(private val dir: File) {
     val o = cur ?: return; cur = null; file = null; try { sm?.remove(o.handle) } catch (e: Exception) { Log.w(TAG, "torrent", e) }
     if (!Settings.b("keepTorrents")) Thread { Thread.sleep(800); wipe() }.start()
   }
-  fun wipe() { if (cur == null) dir.listFiles()?.forEach { it.deleteRecursively() } }
+  fun wipe() { if (cur == null) for (d in listOf(dir) + usb()) d.listFiles()?.forEach { it.deleteRecursively() } }
+  /** Where kept films are, for the list on the left. */
+  fun kept(): File? = dir.takeIf { Settings.b("keepTorrents") && !it.listFiles().isNullOrEmpty() }
 }

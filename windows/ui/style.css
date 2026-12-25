@@ -127,3 +127,6 @@ body.mini #top,body.mini #btns .opt2,body.mini #title{display:none}body.mini #ct
 .tag{margin-left:.55rem;padding:.05rem .4rem;border-radius:4px;background:var(--raise);color:var(--dim);font-size:.8rem;white-space:nowrap}.tag.on{background:#3a4555;color:#fff}
 #rail .upd{margin:.3rem .1rem .5rem;justify-content:center}
 .updbox{margin-top:.3rem}.updbox p{margin:.5rem 0}.updbox .bar{position:static;height:6px;border-radius:3px;overflow:hidden;margin:.7rem 0;background:var(--raise)}.updbox .notes{margin:.6rem 0;padding-left:1.1rem;display:grid;gap:.3rem;color:#c8d0da}
+#cast{position:fixed;inset:0;z-index:4;background:rgba(0,0,0,.9);display:grid;place-items:center}.cbox{width:min(38rem,90vw);text-align:center}.cbox>.i{width:3rem;height:3rem;margin:0 auto 1rem;color:var(--flare)}.cbox h2{font-size:1.5rem;font-stretch:115%;font-weight:600;color:#fff;overflow-wrap:anywhere}.cbox .where{margin:.35rem 0 1.4rem}.cbox .err{text-align:left;margin-bottom:1.2rem}
+.crow{display:flex;align-items:center;gap:.9rem}.crow input{flex:1}.crow.mid{justify-content:center;margin-top:1.4rem;flex-wrap:wrap;gap:.6rem}.cvol{min-width:5.6rem}
+#tvs{margin:.8rem 0;display:grid;gap:.2rem}

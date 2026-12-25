@@ -144,9 +144,13 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   override fun onStop() { save(); mpv?.setPropertyBoolean("pause", true); super.onStop() }
   override fun onDestroy() {
     for (j in listOf(nextJob, autoJob, hideJob, seekJob)) j?.cancel(); val m = mpv; mpv = null
-    if (m != null) { m.removeObserver(this); m.command(arrayOf("stop")); m.destroy() }
-    if (isFinishing && ::item.isInitialized && item.torrent != null) Thread { App.torrents.close() }.start(); super.onDestroy()
+    val t = isFinishing && ::item.isInitialized && item.torrent != null; val me = this
+    // Closing the engine can take a second on a slow box, so the screen does not wait for it.
+    Thread { if (m != null) { m.removeObserver(me); m.destroy() }; if (t && !torrentAgain()) App.torrents.close() }.start(); super.onDestroy()
   }
+
+  /** The same torrent may already be open again in a new player. */
+  private fun torrentAgain() = Now.item !== item && Now.item?.torrent === item.torrent
 
   // ---------- news from the engine (these arrive on its own thread) ----------
   override fun event(id: Int) { App.ui { if (mpv != null) { if (id == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) onLoaded(); if (id == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) say("") } } }

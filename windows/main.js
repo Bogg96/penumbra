@@ -1,6 +1,6 @@
 const { app, BaseWindow, BrowserWindow, ipcMain, dialog, shell, screen, utilityProcess, nativeTheme, powerSaveBlocker, Menu, protocol, net: enet, clipboard } = require('electron')
 const fs = require('fs'); const fsp = fs.promises; const path = require('path'); const os = require('os'); const crypto = require('crypto'); const { execFile, spawn } = require('child_process'); const { pathToFileURL } = require('url')
-const { Store, importMpv } = require('./settings'); const { Mpv } = require('./engine'); const pic = require('./picture'); const names = require('./names'); const subs = require('./subs'); const { Updater } = require('./updater')
+const { Store, importMpv } = require('./settings'); const { Mpv } = require('./engine'); const pic = require('./picture'); const names = require('./names'); const subs = require('./subs'); const { Updater } = require('./updater'); const { Cast, discover } = require('./cast')
 const WIN = process.platform === 'win32'
 const RES = app.isPackaged ? process.resourcesPath : __dirname
 const ENGINE = process.env.PENUMBRA_MPV || (WIN ? path.join(RES, 'engine', 'mpv.exe') : '/usr/bin/mpv')
@@ -359,13 +359,33 @@ function toggleMini () {
 }
 function thumbar () { try { if (!WIN || !win) return; const ic = n => require('electron').nativeImage.createFromPath(path.join(__dirname, 'ui', 'tb', n + '.png')); win.setThumbarButtons(V['idle-active'] ? [] : [{ tooltip: 'Previous', icon: ic('prev'), click: () => step(-1) }, { tooltip: V.pause ? 'Play' : 'Pause', icon: ic(V.pause ? 'play' : 'pause'), click: () => mpv.cmd('cycle', 'pause') }, { tooltip: 'Next', icon: ic('next'), click: () => step(1) }]) } catch {} }
 
+// ---------- play on a TV ----------
+const cast = new Cast(log); const tvs = new Map(); let castTv = null
+cast.on('state', s => push('cast', s))
+cast.on('done', async (why, s) => {
+  if (!cur.loaded) return; if (why === 'lost') toast('The connection to the TV was lost', 'warn')
+  if (why === 'end') { savePos(true); if (cur.kind === 'file' && S.general.autoNext && nextIndex(1) >= 0) return castNext() }
+  else if (s.pos > 5) mpv.cmd('seek', s.pos, 'absolute').catch(() => {})
+})
+// The next episode opens here first, so its subtitle is found, and then goes to the TV.
+async function castNext () { const tv = castTv; push('cast', { status: 'starting', tv: tv.name, title: names.label(queue[nextIndex(1)]).title, pos: 0, dur: 0 }); cast.next = true; const old = cur.src; step(1); for (let i = 0; i < 60 && !(cur.loaded && cur.src !== old); i++) await new Promise(ok => setTimeout(ok, 250)); mpv.set('pause', true).catch(() => {}); await new Promise(ok => setTimeout(ok, 5000)); if (!cast.next) return; cast.next = false; castStart(tv.id, 0).catch(e => { push('cast', null); toast(e.message, 'warn') }) }
+async function castStart (id, at) {
+  const tv = tvs.get(id); if (!tv) throw new Error('This TV is not there any more'); if (!cur.loaded) throw new Error('Open a film first'); if (cur.kind === 'url') throw new Error('Only films on this computer and torrents can go to the TV')
+  let o; if (cur.kind === 'torrent') o = { url: cur.src, size: await mpv.get('file-size'), name: path.basename(cur.disk || cur.path) }; else { const st = await fsp.stat(cur.src); if (!st.isFile()) throw new Error('Disc folders cannot go to the TV, only video files'); o = { file: cur.src, size: st.size, name: path.basename(cur.src) } }
+  let srt = null; const t = (V['track-list'] || []).find(x => x.type === 'sub' && x.selected && x['main-selection'] !== 1 && x.external)
+  if (t && /\.(srt|ass|ssa|vtt|sub|smi|txt)$/i.test(t['external-filename'])) { try { const k = V['sub-speed'] || 1; const d = V['sub-delay'] || 0; srt = subs.toSrt(subs.parseSub(subs.decode(fs.readFileSync(t['external-filename']), LG(t.lang)), V['container-fps'] || 23.976).map(e => ({ ...e, a: e.a * k + d, b: e.b * k + d }))) } catch (e) { log('tv sub', e.message) } }
+  mpv.set('pause', true).catch(() => {}); castTv = tv; if (win.isFullScreen()) win.setFullScreen(false)
+  await cast.start(tv, { ...o, srt, title: [cur.title, cur.sub].filter(Boolean).join(', '), at: at ?? V['time-pos'] ?? 0, dur: V.duration || 0 })
+  const a = (V['track-list'] || []).find(x => x.type === 'audio' && x.selected); if (cast.state && a && /^(dts|truehd)/i.test(a.codec || '') && /samsung|lg/i.test(tv.maker)) cast.set({ note: `This film's sound is ${/dts/i.test(a.codec) ? 'DTS' : 'Dolby TrueHD'}, which many Samsung and LG TVs cannot play. If there is no sound, choose another sound track with the TV remote.` })
+}
+
 // ---------- updates ----------
 const updater = new Updater({ version: app.getVersion(), fetch: (u, o) => enet.fetch(u, o), onState: s => push('update', s), log })
 function watchUpdates () { if (!WIN && !process.env.PENUMBRA_FEED) return; const go = () => { if (S.general.checkUpdates) updater.check().catch(e => log('update check', e.message)) }; setTimeout(go, 2500).unref(); setInterval(go, 6 * 3600e3).unref() }
 
 // ---------- requests from the interface ----------
 const API = {
-  boot: () => ({ settings: S, places: places(), recent: recent(), langs: Object.fromEntries(Object.entries(subs.LANGS).map(([k, v]) => [k, v[0]])), win: WIN, version: app.getVersion(), update: updater.state, display, cur: cur.path ? { title: cur.title, sub: cur.sub, tags: cur.tags, path: cur.path, kind: cur.kind, loaded: cur.loaded } : null, props: V, fullscreen: win.isFullScreen(), queue, torDir: torDir(), sources: Object.fromEntries(Object.entries(subs.SOURCES).map(([k, v]) => [k, { name: v.name, key: !!v.key }])), importedFrom: S.importedFrom }),
+  boot: () => ({ settings: S, places: places(), recent: recent(), langs: Object.fromEntries(Object.entries(subs.LANGS).map(([k, v]) => [k, v[0]])), win: WIN, version: app.getVersion(), update: updater.state, cast: cast.state, display, cur: cur.path ? { title: cur.title, sub: cur.sub, tags: cur.tags, path: cur.path, kind: cur.kind, loaded: cur.loaded } : null, props: V, fullscreen: win.isFullScreen(), queue, torDir: torDir(), sources: Object.fromEntries(Object.entries(subs.SOURCES).map(([k, v]) => [k, { name: v.name, key: !!v.key }])), importedFrom: S.importedFrom }),
   cmd: (...a) => mpv.cmd(...a), prop: (k, v) => mpv.set(k, v),
   set: (p, v) => { store.set(p, v); const [a, b] = p.split('.'); if (a === 'picture' || a === 'decode' || p === 'frame.deinterlace' || p === 'frame.smooth') { if (b === 'rtxHdr' || b === 'enhance') noRtx = false; applyPicture() } if (a === 'subs') applySubs(); if (a === 'audio') applyAudio(); if (p === 'frame.crop' && cur.loaded) { crop = { rect: null, dynamic: false, varied: false }; applyPicture(); setCrop(''); startCrop(cur.stamp) } if (p === 'frame.fillWide') { applied.panscan = null; fill() } if (p === 'general.onTop' && !mini) win.setAlwaysOnTop(!!v); if (p === 'torrent.upKBps' && tw) tor('limit', { up: v }) },
   setMany: (sec, o) => { Object.assign(S[sec], o); store.save(); if (sec === 'picture') { if ('rtxHdr' in o) noRtx = false; applyPicture() } }, cancelNext: () => clearTimeout(play.t),
@@ -385,6 +405,7 @@ const API = {
   windowsHdr: on => windowsHdr(on, false), readDisplay, fullscreen: v => { if (mini) toggleMini(); win.setFullScreen(v ?? !win.isFullScreen()) }, mini: toggleMini, minimize: () => win.minimize(), screenshot, reveal: p => shell.showItemInFolder(p), openPath: p => shell.openPath(p),
   external: u => { if (/^https:\/\//.test(u)) shell.openExternal(u) }, defaultApps: () => shell.openExternal('ms-settings:defaultapps?registeredAppUser=Penumbra'), clipboard: () => clipboard.readText(),
   audioDevices: () => mpv.get('audio-device-list'), info: async () => { const g = async k => mpv.get(k).catch(() => null); const [f, vc, ac, vb, ab, drop, dd, vp, tp, ap, op, hw, avs, fmt, ofps, sz, vo] = await Promise.all(['container-fps', 'video-codec', 'audio-codec-name', 'video-bitrate', 'audio-bitrate', 'frame-drop-count', 'decoder-frame-drop-count', 'video-params', 'video-target-params', 'audio-params', 'audio-out-params', 'hwdec-current', 'avsync', 'file-format', 'estimated-display-fps', 'file-size', 'current-vo'].map(g)); return { fps: f, vcodec: vc, acodec: ac, vbit: vb, abit: ab, drop, ddrop: dd, vp, tp, ap, op, hw, avs, fmt, ofps, size: sz, vo, path: cur.disk || cur.path, crop: crop.rect, varied: crop.varied, dynamic: crop.dynamic, display, applied: pic.build(S, ctx(), SHADERS).info } },
+  castFind: () => discover(d => { tvs.set(d.id, d); push('tv', { id: d.id, name: d.name, model: [d.maker, d.model].filter(Boolean).join(' ') }) }), castKnown: () => [...tvs.values()].map(d => ({ id: d.id, name: d.name, model: [d.maker, d.model].filter(Boolean).join(' ') })), castStart, castPause: on => cast.pause(on), castSeek: t => cast.seek(t), castVolume: v => cast.volume(v), castStop: () => { cast.next = false; return cast.state ? cast.stop() : push('cast', null) },
   updateCheck: () => updater.check(), updateInstall: async () => { if (await updater.install()) setTimeout(shutdown, 700) },
   unpark: () => unpark(), deleteFile: async p => { await shell.trashItem(p) }, hideEmpty: v => store.set('explorer.hideEmpty', v),
   logs: () => { const f = path.join(DATA, 'report.txt'); fs.writeFileSync(f, [`Penumbra ${app.getVersion()}  ${os.version()}  ${JSON.stringify(display)}`, ...logs, '--- engine ---', ...(mpv.log || [])].join('\n')); shell.showItemInFolder(f) }
@@ -392,7 +413,7 @@ const API = {
 ipcMain.handle('api', async (e, ch, ...a) => { if (e.sender !== ui.webContents || !Object.hasOwn(API, ch)) throw new Error('unknown request'); try { return { ok: await API[ch](...a) } } catch (err) { log('api', ch, err.message); return { err: err.message } } })
 ipcMain.on('msg', (e, ch, a) => { if (ch === 'park') park(); if (ch === 'ready') { uiReady = true; for (const [t, d] of pending.splice(0)) push(t, d) } if (ch === 'drag') { const [dx, dy] = a; if (win.isFullScreen() || win.isMaximized()) return; const p = win.getPosition(); win.setPosition(p[0] + dx, p[1] + dy) } })
 
-function shutdown () { if (quitting) return; savePos(); quitting = true; try { remember() } catch {} store.flush(); try { probe?.quit(); seekThumb.stop(); mpv?.quit(); tw?.kill() } catch {} const end = () => { try { ui.destroy(); win.destroy() } catch {} app.quit() }; if (hdrForced) { hdrctl('off').then(end) } else setTimeout(end, 60) }
+function shutdown () { if (quitting) return; if (cast.state) cast.stop(); savePos(); quitting = true; try { remember() } catch {} store.flush(); try { probe?.quit(); seekThumb.stop(); mpv?.quit(); tw?.kill() } catch {} const end = () => { try { ui.destroy(); win.destroy() } catch {} app.quit() }; if (hdrForced) { hdrctl('off').then(end) } else setTimeout(end, 60) }
 const fromArgs = a => a.slice(app.isPackaged ? 1 : 2).filter(x => x && !/^--/.test(x) && x !== '.')
 app.on('second-instance', (_, argv, cwd) => { const f = fromArgs(argv).map(x => /^[a-z]{3,}:/i.test(x) ? x : path.resolve(cwd, x)); if (win.isMinimized()) win.restore(); unpark(); win.show(); win.focus(); ui.focus(); if (f.length) open(f) })
 app.on('child-process-gone', (_, d) => { log('process gone', d.type, d.reason); fitSoon('surface rebuilt') })

@@ -1,0 +1,1 @@
+{ "name": "penumbra-core", "private": true, "description": "Bundles the film-name and subtitle code of the Windows version for the TV app", "scripts": { "build": "node build.js" }, "dependencies": { "fflate": "^0.8.4" }, "devDependencies": { "esbuild": "^0.25.0" } }

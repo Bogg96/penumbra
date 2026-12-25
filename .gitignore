@@ -1,0 +1,12 @@
+.cache/
+out/
+node_modules/
+*.keystore
+*.jks
+key.properties
+android/.gradle/
+android/build/
+android/app/build/
+local.properties
+android/app/src/main/assets/
+android/.kotlin/

@@ -1,0 +1,2 @@
+const path = require('path'); const out = process.argv[2] || path.join(__dirname, '../app/src/main/assets/core.js'); const s = f => path.join(__dirname, 'shims', f)
+require('esbuild').buildSync({ entryPoints: [path.join(__dirname, 'entry.js')], bundle: true, format: 'iife', target: 'es2020', platform: 'neutral', mainFields: ['module', 'main'], outfile: out, inject: [s('globals.js')], nodePaths: [path.join(__dirname, 'node_modules')], alias: { path: s('path.js'), fs: s('fs.js'), 'node-unrar-js': s('unrar.js') } })

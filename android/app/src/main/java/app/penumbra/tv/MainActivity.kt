@@ -1,0 +1,175 @@
+package app.penumbra.tv
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.text.InputType
+import android.util.Log
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.Inet4Address
+
+class MainActivity : Activity() {
+  private lateinit var rail: LinearLayout; private lateinit var head: LinearLayout; private lateinit var list: RecyclerView; private lateinit var empty: android.widget.TextView
+  private val rows = Rows(); private var screen = "recent"; private var dir: File? = null; private var root: File? = null; private var job: Job? = null; private var phone: Http? = null
+  private val onUpdate: () -> Unit = { drawRail() }
+
+  override fun onCreate(b: Bundle?) {
+    super.onCreate(b)
+    list = RecyclerView(this).apply { layoutManager = LinearLayoutManager(context); adapter = rows; itemAnimator = null; clipToPadding = false; setPadding(0, dp(6), 0, dp(40)); descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS }
+    empty = text("", 17f, Ui.DIM).apply { setPadding(dp(14), dp(20), dp(40), 0) }
+    rail = col(this) { setBackgroundColor(Color.parseColor("#07090C")); setPadding(dp(18), dp(30), dp(14), dp(24)) }; head = row(this) { setPadding(dp(14), 0, 0, dp(8)) }
+    setContentView(LinearLayout(this).apply { setBackgroundColor(Color.BLACK); addView(rail, lp(dp(250), FILL)); addView(col(context) { setPadding(dp(26), dp(30), dp(40), 0); addView(head, lp(FILL, dp(52))); addView(empty); addView(list, lp(FILL, 0, 1f)) }, lp(0, FILL, 1f)) })
+    App.updater.listeners += onUpdate; drawRail(); open("recent"); if (b == null) incoming(intent)
+    if (Settings.b("updates")) App.scope.launch { try { App.updater.check() } catch (e: Exception) { Log.i(TAG, "update check: ${e.message}") } }
+  }
+  override fun onDestroy() { App.updater.listeners -= onUpdate; phone?.close(); super.onDestroy() }
+  override fun onResume() { super.onResume(); if (screen == "recent" || screen == "dir") reload() }
+  override fun onNewIntent(i: Intent) { super.onNewIntent(i); incoming(i) }
+
+  private fun drawRail() {
+    val had = rail.focusedChild?.tag; rail.removeAllViews(); rail.addView(text("Penumbra", 25f, Color.WHITE, Ui.wide), lp(WRAP, WRAP, l = dp(12), b = dp(22)))
+    fun add(tag: String, name: String, icon: Int, f: () -> Unit) { val v = row(this) { this.tag = tag; isFocusable = true; isClickable = true; background = Ui.focusBg(context, if (screen == tag || (screen == "dir" && root?.path == tag)) Ui.RAISE else 0); setPadding(dp(12), 0, dp(10), 0); contentDescription = name; addView(icon(icon, 20)); addView(text(name, 16f, lines = 1).apply { setTextColor(Ui.ink(Ui.TEXT)); isDuplicateParentStateEnabled = true }, lp(0, WRAP, 1f, l = dp(12))); setOnClickListener { f() } }; rail.addView(v, lp(FILL, dp(44), b = dp(3))) }
+    add("recent", "Continue watching", R.drawable.i_clock) { open("recent") }
+    for (p in Files.places(this)) add(p.path.path, p.name, p.icon) { withStorage { root = p.path; openDir(p.path) } }
+    add("link", "Link or torrent", R.drawable.i_link) { askLink() }; add("phone", "Send from phone", R.drawable.i_phone) { sendFromPhone() }
+    rail.addView(View(this), lp(1, 0, 1f)); val u = App.updater; if (u.version != null) add("update", if (u.progress >= 0) "Downloading ${u.progress}%" else "Update to ${u.version}", R.drawable.i_down) { askUpdate() }
+    add("settings", "Settings", R.drawable.i_gear) { open("settings") }
+    if (had != null) rail.findViewWithTag<View>(had)?.requestFocus()
+  }
+  private fun title(t: String, sub: String = "") { head.removeAllViews(); head.addView(text(t, 23f, Color.WHITE, Ui.wide, 1)); if (sub.isNotEmpty()) head.addView(text(sub, 14.5f, Ui.DIM, lines = 1), lp(WRAP, WRAP, l = dp(14))) }
+  private fun show(l: List<Item>, none: String, focus: Int = -1) { rows.set(l); empty.text = none; empty.visibility = if (l.isEmpty()) View.VISIBLE else View.GONE; if (focus >= 0 && l.isNotEmpty()) { list.scrollToPosition(focus); list.post { (list.findViewHolderForAdapterPosition(focus)?.itemView ?: list).requestFocus() } } }
+  private fun open(s: String) { screen = s; dir = null; drawRail(); reload(0) }
+  private fun openDir(d: File, from: File? = null) { screen = "dir"; dir = d; drawRail(); reload(0, from) }
+
+  private fun reload(focus: Int = -1, from: File? = null) {
+    job?.cancel()
+    when (screen) {
+      "recent" -> { title("Continue watching"); val l = History.recent(); show(l.map { w -> Item(w.title, listOf(w.sub, if (w.seen) "Watched" else if (w.dur > 0) "${((w.dur - w.pos) / 60).toInt()} min left" else "").filter { it.isNotEmpty() }.joinToString("  "), if (w.torrent != null) R.drawable.i_magnet else R.drawable.i_film, part = if (w.seen || w.dur <= 0) 0f else (w.pos / w.dur).toFloat(), hold = { forget(w) }) { again(w) } }, "Films you start appear here. Open a USB drive on the left, or send a link from your phone.", focus) }
+      "dir" -> { val d = dir ?: return; title(if (d == root) Files.places(this).firstOrNull { it.path == d }?.name ?: d.name else d.name); job = App.scope.launch {
+        val (dirs, files) = withContext(Dispatchers.IO) { Files.list(d) }; val names = Core.labels(files.map { it.name }); if (dir != d) return@launch
+        val l = dirs.map { x -> Item(x.name, icon = R.drawable.i_folder) { openDir(x) } } + files.mapIndexed { i, x -> val n = names[i]; val h = History.get(x.path); Item(n.title, (listOf(n.sub) + n.tags + bytes(x.length()) + if (h?.seen == true) "Watched" else "").filter { it.isNotEmpty() }.joinToString("  "), R.drawable.i_film, part = if (h == null || h.seen || h.dur <= 0) 0f else (h.pos / h.dur).toFloat()) { play(x) } }
+        show(l, "No videos in this folder.", if (from != null) dirs.indexOf(from).coerceAtLeast(0) else focus) } }
+      "settings" -> { title("Settings", "Version ${BuildConfig.VERSION_NAME}"); show(settings(), "", focus) }
+    }
+  }
+  private fun forget(w: Watched) { Sheet(this, w.title).buttons("Remove from the list" to { History.remove(w.key); reload(0) }, "Cancel" to {}).show() }
+  private fun again(w: Watched) { when { w.torrent != null -> torrent(w.torrent, w.key.substringAfterLast(':').toIntOrNull()); w.key.startsWith("/") -> withStorage { if (File(w.key).exists()) play(File(w.key)) else toast("This file is not there any more. Is the USB drive plugged in?") }; else -> playUrl(w.key) } }
+
+  // ---------- opening things ----------
+  fun play(f: File) { App.scope.launch { val n = Core.labels(listOf(f.name))[0]; start(PlayItem(f.path, f.path, f.name, n.title, n.sub, f.parentFile?.name)) } }
+  private fun playUrl(u: String) { val name = Uri.decode(u.substringBefore('?').substringAfterLast('/')).ifBlank { u }; App.scope.launch { val n = Core.labels(listOf(name))[0]; start(PlayItem(u, u, name, n.title, n.sub)) } }
+  private fun start(i: PlayItem) { Now.item = i; startActivity(Intent(this, PlayerActivity::class.java)) }
+
+  private fun torrent(src: String, index: Int? = null) {
+    var stop = false; val s = Sheet(this, "Opening torrent").note("Looking for people who share it"); s.buttons("Cancel" to { stop = true }); s.closed = { stop = true }; s.show()
+    App.scope.launch {
+      try {
+        val o = withContext(Dispatchers.IO) { App.torrents.open(src) { stop } }; if (stop) return@launch; s.closed = null; s.close(); val names = Core.labels(o.files.map { it.name })
+        val go = { f: TorrentFile -> val n = names[o.files.indexOf(f)]; try { start(PlayItem("torrent:${o.hash}:${f.index}", App.torrents.stream(o, f), f.name, n.title, n.sub, o.name, o, f.index)) } catch (e: Exception) { toast(e.message ?: "It could not start") } }
+        val known = o.files.firstOrNull { it.index == index }
+        if (known != null) go(known) else if (o.files.size == 1) go(o.files[0]) else { lateinit var p: Sheet; p = Sheet(this@MainActivity, "Choose a video").choices(o.files.mapIndexed { i, f -> Item(names[i].title, listOf(names[i].sub, bytes(f.size)).filter { it.isNotEmpty() }.joinToString("  "), R.drawable.i_film) { p.close(); go(f) } }).show() }
+      } catch (e: Exception) { s.closed = null; s.close(); if (!stop) Sheet(this@MainActivity, "This torrent did not open").note(e.message ?: "").buttons("Close" to {}).show() }
+    }
+  }
+  private fun openLink(t: String) { val s = t.trim(); when { s.startsWith("magnet:", true) -> torrent(s); Regex("^https?://.+\\.torrent($|\\?)", RegexOption.IGNORE_CASE).containsMatchIn(s) -> fetchTorrent(s); Regex("^https?://\\S+$", RegexOption.IGNORE_CASE).matches(s) -> playUrl(s); else -> toast("That is not a magnet link or a web address") } }
+  private fun fetchTorrent(u: String) { App.scope.launch { try { val f = withContext(Dispatchers.IO) { val f = File(cacheDir, "in.torrent"); java.net.URL(u).openStream().use { i -> f.outputStream().use { i.copyTo(it) } }; f }; torrent(f.path) } catch (_: Exception) { toast("The torrent file could not be downloaded") } } }
+  private fun incoming(i: Intent?) {
+    val u = i?.data ?: return; if (i.action != Intent.ACTION_VIEW) return
+    when (u.scheme) { "magnet" -> torrent(u.toString()); "http", "https" -> openLink(u.toString()); "file" -> u.path?.let { withStorage { play(File(it)) } }
+      "content" -> if (i.type == "application/x-bittorrent" || u.path?.endsWith(".torrent") == true) App.scope.launch { try { val f = withContext(Dispatchers.IO) { val f = File(cacheDir, "in.torrent"); contentResolver.openInputStream(u)!!.use { s -> f.outputStream().use { s.copyTo(it) } }; f }; torrent(f.path) } catch (_: Exception) { toast("The torrent file could not be read") } }
+        else try { val fd = contentResolver.openFileDescriptor(u, "r")!!.detachFd(); val n = u.lastPathSegment?.substringAfterLast('/') ?: "Video"; start(PlayItem(u.toString(), "fd://$fd", n, n, "")) } catch (_: Exception) { toast("This video could not be opened") } }
+  }
+  private fun askLink() {
+    val e = EditText(this).apply { hint = "magnet:?xt=…  or  https://…"; setTextColor(Color.WHITE); setHintTextColor(Ui.DIM); textSize = 16f; background = Ui.round(Ui.RAISE, dp(6).toFloat()); setPadding(dp(14), dp(12), dp(14), dp(12)); maxLines = 3; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_GO }
+    lateinit var s: Sheet; s = Sheet(this, "Open a link or torrent").note("Typing with a remote is slow. \"Send from phone\" lets you paste the link on your phone instead.").view(e).buttons("Open" to { openLink(e.text.toString()) }, "Send from phone" to { sendFromPhone() }, "Cancel" to {}); e.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_GO) { s.close(); openLink(e.text.toString()); true } else false }; s.show()
+  }
+
+  // ---------- send from phone ----------
+  private fun address(): String? { val c = getSystemService(ConnectivityManager::class.java); return c.getLinkProperties(c.activeNetwork ?: return null)?.linkAddresses?.map { it.address }?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress }
+  private fun sendFromPhone() {
+    val ip = address(); if (ip == null) { toast("Connect the TV to your home network first"); return }
+    // The code in the address changes every time, so only someone who sees the TV can send something.
+    val code = (1..4).map { "abcdefghjkmnpqrstuvwxyz23456789"[java.security.SecureRandom().nextInt(31)] }.joinToString(""); phone?.close(); var s: Sheet? = null
+    val handler = { r: Request, o: java.io.OutputStream ->
+      if (!r.path.substringBefore('?').trimEnd('/').equals("/$code", true)) Http.head(o, "404 Not Found", "Content-Length" to 0) else {
+        var sent = false; if (r.method == "POST") { val v = Uri.parse("http://x/?" + String(r.body)).getQueryParameter("link")?.trim() ?: ""; if (v.isNotEmpty()) { sent = true; App.ui { s?.close(); openLink(v) } } }
+        val h = PAGE.replace("{{note}}", if (sent) "<p class=ok>Sent. Look at the TV.</p>" else "").toByteArray(); Http.head(o, "200 OK", "Content-Type" to "text/html; charset=utf-8", "Content-Length" to h.size, "Cache-Control" to "no-store"); o.write(h) }
+    }
+    val srv = try { Http(null, 8377, handler) } catch (_: Exception) { Http(null, 0, handler) }; phone = srv; val url = "http://$ip:${srv.port}/$code"
+    val m = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 0, 0, mapOf(com.google.zxing.EncodeHintType.MARGIN to 2)); val bmp = Bitmap.createBitmap(m.width, m.height, Bitmap.Config.RGB_565); for (y in 0 until m.height) for (x in 0 until m.width) bmp.setPixel(x, y, if (m[x, y]) Color.BLACK else Color.WHITE)
+    val q = ImageView(this).apply { setImageBitmap(Bitmap.createScaledBitmap(bmp, dp(200), dp(200), false)) }
+    s = Sheet(this, "Send from phone").note("Scan this with a phone on the same Wi-Fi, then paste a magnet link or a video link there.").view(q, dp(200), dp(200)).note(url, Color.WHITE).buttons("Close" to {}); s.closed = { srv.close() }; s.show()
+  }
+
+  // ---------- storage permission ----------
+  private var then: (() -> Unit)? = null
+  private fun hasStorage() = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager() || (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == 0) || (Build.VERSION.SDK_INT < 33 && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == 0) else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == 0
+  private fun withStorage(f: () -> Unit) {
+    if (hasStorage()) { f(); return }; then = f
+    if (Build.VERSION.SDK_INT >= 30) Sheet(this, "Let Penumbra see your files").note("Android opens a settings page. Turn on \"Allow access to manage all files\" there, then press Back. Penumbra uses it to show your videos and USB drives.").buttons("Open settings" to {
+      val a = android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
+      try { startActivityForResult(Intent(a, Uri.parse("package:$packageName")), 7) } catch (_: Exception) { try { startActivityForResult(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), 7) } catch (_: Exception) { askOld() } }
+    }, "Cancel" to {}).show() else askOld()
+  }
+  private fun askOld() = requestPermissions(if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 7)
+  override fun onActivityResult(q: Int, r: Int, d: Intent?) { if (q == 7) granted() }
+  override fun onRequestPermissionsResult(q: Int, p: Array<out String>, r: IntArray) { if (q == 7) granted() }
+  private fun granted() { if (hasStorage()) { then?.invoke(); then = null } else toast("Without this permission Penumbra cannot show your files") }
+
+  // ---------- updates and settings ----------
+  private fun askUpdate() {
+    val u = App.updater; if (u.progress >= 0) return; if (!u.mayInstall()) { Sheet(this, "One permission first").note("Android asks once whether Penumbra may install its own updates. Turn it on for Penumbra on the page that opens, then press Back and choose Update again.").buttons("Open settings" to { u.askPermission(this) }, "Cancel" to {}).show(); return }
+    val s = Sheet(this, "Penumbra ${u.version}"); u.error?.let { s.note(it, Color.parseColor("#FF8D7A")) }; if (u.notes.isEmpty()) s.note("A new version is ready.") else s.note(u.notes.joinToString("\n") { "•  $it" }, Ui.TEXT); s.note("${bytes(u.size)} to download. Android asks you to confirm, then Penumbra opens again."); s.buttons("Update now" to { u.install(this) }, "Later" to {}).show()
+  }
+  private fun flip(k: String, t: String, sub: String = "") = Item(t, sub, on = Settings.b(k)) { Settings[k] = !Settings.b(k); reload(); keep(t) }
+  private fun keep(t: String) { list.post { rows.find(t)?.let { list.findViewHolderForAdapterPosition(it)?.itemView?.requestFocus() } } }
+  private fun settings(): List<Item> = listOf(
+    Item("Playing", head = true),
+    flip("resume", "Continue where I stopped"), flip("autoNext", "Play the next episode by itself"), flip("matchRate", "Match the TV to the film", "Switches the TV to the film's own speed, so slow pans judder less. The screen may go black for a second."),
+    flip("hwdec", "Decode on the video chip", "Turn off only if a video shows glitches."), flip("passthrough", "Send surround sound to the receiver untouched", "For a soundbar or receiver that decodes Dolby and DTS itself."),
+    Item("Subtitles", head = true),
+    Item("Languages", "In order of preference", value = Settings.langs().joinToString(", ") { langNames[it] ?: it }) { chooseLangs() }, flip("subAuto", "Find subtitles by themselves", "Looks for your first language when the film has none."),
+    Item("Torrents", head = true),
+    flip("keepTorrents", "Keep downloaded files", "Off deletes the film when you stop watching, so the TV does not fill up."), Item("Upload limit", value = "${Settings.i("upload")} KB/s") { val o = listOf(50, 200, 500, 1000, 3000); pick("Upload limit", o.map { "$it KB/s" }, o.indexOf(Settings.i("upload"))) { Settings["upload"] = o[it]; toast("Used the next time Penumbra starts") } },
+    Item("Penumbra", head = true),
+    flip("updates", "Look for a new version at the start"), Item("Check for updates now", "You have version ${BuildConfig.VERSION_NAME}") { App.scope.launch { try { if (App.updater.check()) askUpdate() else toast("You have the newest version") } catch (_: Exception) { toast("GitHub could not be reached") } } },
+    Item("Clear the watch history") { Sheet(this, "Clear the watch history?").note("Penumbra forgets what you watched and where you stopped.").buttons("Clear" to { History.clear(); toast("Cleared") }, "Cancel" to {}).show() },
+    Item("About", "Playback by mpv and FFmpeg. Torrents by libtorrent. Anime4K by bloc97. Free software under the GPL, source on github.com/Bogg96/penumbra"))
+  private var langNames = mapOf("ro" to "Romanian", "en" to "English")
+  private fun chooseLangs() { App.scope.launch { langNames = Core.langs(); fun draw() { lateinit var s: Sheet; val cur = Settings.langs(); val l = cur + langNames.keys.filter { it !in cur }; s = Sheet(this@MainActivity, "Subtitle languages").note("The first one you pick is tried first.").choices(l.map { k -> Item(langNames[k] ?: k, value = cur.indexOf(k).let { if (it >= 0) "${it + 1}" else null }) { val n = if (k in cur) cur - k else cur + k; if (n.isNotEmpty()) { Settings["subLangs"] = n.joinToString(","); s.closed = null; s.close(); draw() } } }); s.closed = { reload(); keep("Languages") }; s.show() }; draw() } }
+  private fun pick(t: String, l: List<String>, cur: Int, f: (Int) -> Unit) { lateinit var s: Sheet; s = Sheet(this, t).choices(l.mapIndexed { i, x -> Item(x, value = if (i == cur) "Now" else null) { s.close(); f(i); reload(); keep(t) } }, cur.coerceAtLeast(0)).show() }
+
+  @Deprecated("Deprecated in Java") override fun onBackPressed() { val d = dir; when { screen == "dir" && d != null && d != root && d.parentFile != null -> openDir(d.parentFile!!, d); screen != "recent" -> open("recent"); else -> @Suppress("DEPRECATION") super.onBackPressed() } }
+  override fun onKeyDown(k: Int, e: KeyEvent): Boolean { if (k == KeyEvent.KEYCODE_DPAD_LEFT && list.hasFocus()) { val t = if (screen == "dir") root?.path else screen; (rail.findViewWithTag<View>(t) ?: rail.getChildAt(1)).requestFocus(); return true }; return super.onKeyDown(k, e) }
+
+  inner class Rows : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    private var l = listOf<Item>(); fun set(x: List<Item>) { l = x; notifyDataSetChanged() }; fun find(t: String) = l.indexOfFirst { it.title == t }.takeIf { it >= 0 }
+    override fun getItemCount() = l.size; override fun getItemViewType(p: Int) = if (l[p].head) 1 else 0
+    override fun onCreateViewHolder(p: ViewGroup, t: Int): RecyclerView.ViewHolder { val v = if (t == 1) text("", 14.5f, Ui.DIM, Ui.semi).apply { setPadding(dp(14), dp(20), 0, dp(6)) } else RowView(this@MainActivity); v.layoutParams = RecyclerView.LayoutParams(FILL, WRAP).apply { bottomMargin = dp(2) }; return object : RecyclerView.ViewHolder(v) {} }
+    override fun onBindViewHolder(h: RecyclerView.ViewHolder, p: Int) { val x = l[p]; if (x.head) (h.itemView as android.widget.TextView).text = x.title else (h.itemView as RowView).show(x) }
+  }
+  companion object { val PAGE = """<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Send to Penumbra</title><style>body{background:#000;color:#d3d8df;font:17px/1.45 system-ui;margin:0;padding:28px 22px;max-width:560px}h1{color:#fff;font-size:25px;margin:0 0 6px}textarea{width:100%;height:150px;box-sizing:border-box;background:#1b2029;color:#fff;border:0;border-radius:8px;padding:14px;font:16px system-ui;margin:16px 0}button{background:#7cc4ff;color:#04121f;border:0;border-radius:8px;font:600 17px system-ui;padding:14px 22px;width:100%}.ok{color:#86d6a4}</style><h1>Send to Penumbra</h1>{{note}}<form method=post>Paste a magnet link or a video link.<textarea name=link autofocus placeholder="magnet:?xt=…"></textarea><button>Play on the TV</button></form>""" }
+}

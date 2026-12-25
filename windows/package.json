@@ -1,0 +1,23 @@
+{
+ "name": "penumbra",
+ "productName": "Penumbra",
+ "version": "1.0.3",
+ "main": "main.js",
+ "description": "Penumbra video player",
+ "author": "Bogg",
+ "private": true,
+ "dependencies": {
+  "fflate": "^0.8.4",
+  "node-unrar-js": "^2.0.2",
+  "onnxruntime-web": "^1.31.1",
+  "webtorrent": "^3.0.21"
+ },
+ "devDependencies": {
+  "@electron/packager": "^20.3.1",
+  "electron": "^45.8.2",
+  "lucide-static": "^1.96.0",
+  "resedit": "^3.1.1",
+  "@ricky0123/vad-web": "^0.0.31",
+  "@fontsource-variable/archivo": "^5.3.1"
+ }
+}

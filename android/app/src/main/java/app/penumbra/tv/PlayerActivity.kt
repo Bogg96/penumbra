@@ -1,0 +1,368 @@
+package app.penumbra.tv
+
+import android.app.Activity
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.util.Base64
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.KeyStore
+import java.security.cert.X509Certificate
+import java.util.Locale
+
+class Track(val id: Int, val type: String, val lang: String, val title: String, val codec: String, val external: Boolean, val selected: Boolean, val channels: String)
+
+class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver {
+  private var mpv: MPVLib? = null
+  private lateinit var item: PlayItem
+  private lateinit var video: SurfaceView
+  private lateinit var ctl: LinearLayout
+  private lateinit var header: LinearLayout
+  private lateinit var name: TextView
+  private lateinit var info: TextView
+  private lateinit var time: TextView
+  private lateinit var remain: TextView
+  private lateinit var bar: Bar
+  private lateinit var buttons: LinearLayout
+  private lateinit var side: ScrollView
+  private lateinit var status: TextView
+  private lateinit var subText: TextView
+  private lateinit var nextBox: LinearLayout
+  @Volatile private var pos = 0.0
+  @Volatile private var dur = 0.0
+  @Volatile private var fps = 0.0
+  private var paused = false
+  private var loaded = false
+  private var gamma = ""
+  private var tvOutput = false
+  private var ended = false
+  private var openPanel = ""
+  private var found: Found? = null
+  private var searching = false
+  private var saved = 0L
+  private var buffering = false
+  private var animeMode = "fast"
+  private var hideJob: Job? = null
+  private var autoJob: Job? = null
+  private var nextJob: Job? = null
+  private var seekJob: Job? = null
+  private var seekTo: Double? = null
+  private var siblings: List<File> = emptyList()
+
+  // ---------- setting up ----------
+  override fun onCreate(b: Bundle?) {
+    super.onCreate(b)
+    item = Now.item ?: run { finish(); return }
+    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    video = SurfaceView(this)
+    subText = text("", 25f, Color.WHITE, Ui.semi).apply { gravity = Gravity.CENTER; setShadowLayer(6f, 0f, 1f, Color.BLACK) }
+    status = text("", 17f, Color.WHITE).apply { gravity = Gravity.CENTER; setPadding(dp(18), dp(12), dp(18), dp(12)); background = Ui.round(0xC011141A.toInt(), dp(8).toFloat()); visibility = View.GONE }
+    name = text("", 25f, Color.WHITE, Ui.wide, 1); info = text("", 15f, Ui.DIM, lines = 1); time = text("0:00", 15.5f, Color.WHITE); remain = text("", 15.5f, Ui.DIM); bar = Bar(this)
+    header = col(this) { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xD0000000.toInt(), 0)); setPadding(dp(48), dp(32), dp(48), dp(50)); addView(name); addView(info, lp(FILL, WRAP, t = dp(5))) }
+    buttons = row(this)
+    ctl = col(this) {
+      background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xE8000000.toInt(), 0)); setPadding(dp(48), dp(70), dp(48), dp(30))
+      addView(row(context) { addView(time); addView(bar, lp(0, dp(6), 1f, l = dp(16), r = dp(16))); addView(remain) }); addView(buttons, lp(FILL, WRAP, t = dp(16)))
+    }
+    side = ScrollView(this).apply { setBackgroundColor(0xF411141A.toInt()); isVerticalScrollBarEnabled = false; visibility = View.GONE; setPadding(dp(16), dp(26), dp(16), dp(20)); clipToPadding = false }
+    nextBox = col(this) { visibility = View.GONE; background = Ui.round(0xF011141A.toInt(), dp(10).toFloat()); setPadding(dp(20), dp(16), dp(20), dp(16)) }
+    setContentView(FrameLayout(this).apply {
+      setBackgroundColor(Color.BLACK); addView(video, FrameLayout.LayoutParams(FILL, FILL))
+      addView(subText, FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM).apply { setMargins(dp(90), 0, dp(90), dp(38)) })
+      addView(header, FrameLayout.LayoutParams(FILL, WRAP, Gravity.TOP)); addView(ctl, FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM)); addView(status, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+      addView(nextBox, FrameLayout.LayoutParams(dp(380), WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(48), dp(60)) }); addView(side, FrameLayout.LayoutParams(dp(430), FILL, Gravity.END))
+    })
+    if (Build.VERSION.SDK_INT >= 30) window.insetsController?.hide(WindowInsets.Type.systemBars())
+    else { @Suppress("DEPRECATION") window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE }
+    video.isFocusable = false; video.setOnClickListener { if (ctl.visibility == View.VISIBLE) hide() else show() }
+    startEngine(); video.holder.addCallback(this); say("Opening"); drawTitle(); drawButtons(); show()
+    App.scope.launch { while (!isDestroyed) { delay(1000); tick() } }
+  }
+  private fun opt(k: String, v: String) { val r = mpv!!.setOptionString(k, v); if (r < 0) Log.w(TAG, "option $k=$v: $r") }
+  private fun set(k: String, v: String) { mpv?.setPropertyString(k, v) }
+  private fun decoder() = if (Settings.b("hwdec")) "mediacodec,mediacodec-copy" else "no"
+  private fun startEngine() {
+    val m = MPVLib.create(applicationContext) ?: run { Sheet(this, "The player could not start").buttons("Close" to { finish() }).show(); return }
+    mpv = m; val d = prepare()
+    opt("config", "yes"); opt("config-dir", d.path); opt("load-scripts", "no"); opt("osc", "no"); opt("input-default-bindings", "no"); opt("profile", "fast")
+    opt("vo", "gpu-next"); opt("gpu-context", "android"); opt("opengl-es", "yes"); opt("hwdec", decoder()); opt("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1"); opt("ao", "audiotrack,opensles")
+    opt("tls-verify", "yes"); opt("tls-ca-file", File(d, "ca.pem").path); opt("cache", "yes"); opt("demuxer-max-bytes", "96MiB"); opt("demuxer-max-back-bytes", "32MiB"); opt("network-timeout", "120")
+    opt("force-window", "no"); opt("idle", "yes"); opt("keep-open", "yes"); opt("hr-seek", "yes"); opt("osd-level", "0")
+    opt("sub-auto", "fuzzy"); opt("sub-file-paths", "Subs:subs:Subtitles:subtitles"); opt("slang", Settings.langs().joinToString(",")); opt("sub-ass-override", "scale"); opt("reset-on-next-file", "sub-delay,audio-delay,speed")
+    if (Settings.b("passthrough")) opt("audio-spdif", "ac3,eac3,dts-hd,truehd")
+    m.requestLogMessages("warn"); m.addLogObserver(object : MPVLib.LogObserver { override fun logMessage(prefix: String, level: Int, text: String) { Log.i(TAG, "mpv $prefix: ${text.trim()}") } })
+    m.init(); m.addObserver(this)
+    for (p in listOf("time-pos", "duration", "container-fps")) m.observeProperty(p, MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+    for (p in listOf("pause", "paused-for-cache", "eof-reached")) m.observeProperty(p, MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+    for (p in listOf("track-list/count", "cache-buffering-state")) m.observeProperty(p, MPVLib.MpvFormat.MPV_FORMAT_INT64)
+    for (p in listOf("video-params/gamma", "sub-text", "sid", "aid")) m.observeProperty(p, MPVLib.MpvFormat.MPV_FORMAT_STRING)
+    applyPicture(); applySubs(); applySound()
+  }
+  /** Puts shaders, a subtitle font and the TV's certificates where the engine can read them. */
+  private fun prepare(): File {
+    val d = File(filesDir, "mpv"); val stamp = File(d, "v" + packageManager.getPackageInfo(packageName, 0).lastUpdateTime); if (stamp.exists()) return d
+    d.deleteRecursively(); File(d, "shaders").mkdirs()
+    for (f in assets.list("shaders")!!) assets.open("shaders/$f").use { i -> File(d, "shaders/$f").outputStream().use { i.copyTo(it) } }
+    for (f in listOf("Roboto-Medium.ttf", "Roboto-Regular.ttf", "NotoSans-Regular.ttf", "DroidSans.ttf")) { val x = File("/system/fonts/$f"); if (x.canRead()) { x.copyTo(File(d, "subfont.ttf"), true); break } }
+    val ks = KeyStore.getInstance("AndroidCAStore"); ks.load(null)
+    File(d, "ca.pem").printWriter().use { w -> for (a in ks.aliases()) { val c = ks.getCertificate(a) as? X509Certificate ?: continue; w.println("-----BEGIN CERTIFICATE-----\n" + Base64.encodeToString(c.encoded, Base64.DEFAULT).trim() + "\n-----END CERTIFICATE-----") } }
+    stamp.createNewFile(); return d
+  }
+  override fun surfaceCreated(h: SurfaceHolder) { val m = mpv ?: return; m.attachSurface(h.surface); m.setOptionString("force-window", "yes"); set("vo", if (tvOutput) "mediacodec_embed" else "gpu-next"); if (!loaded) load() }
+  override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, x: Int) { set("android-surface-size", "${w}x$x") }
+  override fun surfaceDestroyed(h: SurfaceHolder) { val m = mpv ?: return; set("vo", "null"); m.setOptionString("force-window", "no"); m.detachSurface() }
+  private fun load() {
+    val m = mpv ?: return; loaded = true; ended = false; gamma = ""; found = null; pos = 0.0; dur = 0.0
+    val w = History.get(item.key); val at = if (Settings.b("resume") && w != null && !w.seen && w.pos > 20) w.pos - 2 else 0.0
+    m.setOptionString("start", if (at > 0) String.format(Locale.ROOT, "%.2f", at) else "none"); m.command(arrayOf("loadfile", item.url)); m.setPropertyBoolean("pause", false)
+    siblings = if (item.key.startsWith("/")) File(item.key).parentFile?.let { Files.list(it).second } ?: emptyList() else emptyList()
+  }
+  override fun onStop() { save(); mpv?.setPropertyBoolean("pause", true); super.onStop() }
+  override fun onDestroy() {
+    for (j in listOf(nextJob, autoJob, hideJob, seekJob)) j?.cancel(); val m = mpv; mpv = null
+    if (m != null) { m.removeObserver(this); m.command(arrayOf("stop")); m.destroy() }
+    if (isFinishing && ::item.isInitialized && item.torrent != null) Thread { App.torrents.close() }.start(); super.onDestroy()
+  }
+
+  // ---------- news from the engine (these arrive on its own thread) ----------
+  override fun event(id: Int) { App.ui { if (mpv != null) { if (id == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) onLoaded(); if (id == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) say("") } } }
+  override fun eventEndFile(reason: Int, error: Int) { if (reason == MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_ERROR) App.ui { if (mpv != null) { say(""); Sheet(this, "This video did not open").note("The file may be damaged, still incomplete, or not a video.").buttons("Close" to { finish() }).show() } } }
+  override fun eventProperty(p: String) { if (p == "sub-text") App.ui { subText.text = "" } }
+  override fun eventProperty(p: String, v: Long) { App.ui { if (mpv != null) { if (p == "track-list/count" && openPanel in listOf("subs", "sound")) drawPanel(); if (p == "cache-buffering-state" && buffering) say("Loading $v%") } } }
+  override fun eventProperty(p: String, v: Double) { when (p) { "time-pos" -> pos = v; "duration" -> dur = v; "container-fps" -> { fps = v; App.ui { matchRate() } } } }
+  override fun eventProperty(p: String, v: Boolean) { App.ui { if (mpv != null) when (p) {
+    "pause" -> { paused = v; drawButtons(); if (v) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else { window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); later() } }
+    "paused-for-cache" -> { buffering = v; say(if (v) "Loading" else "") }
+    "eof-reached" -> if (v) onEnd()
+  } } }
+  override fun eventProperty(p: String, v: String) { App.ui { if (mpv != null) when (p) {
+    "video-params/gamma" -> { gamma = v; chooseOutput(); drawButtons() }
+    "sub-text" -> if (tvOutput) subText.text = v
+    "sid", "aid" -> if (openPanel in listOf("subs", "sound")) drawPanel()
+  } } }
+
+  private fun onLoaded() { mpv?.setOptionString("start", "none"); drawTitle(); drawButtons(); if (Settings.b("subAuto")) autoSubs() }
+  private fun onEnd() {
+    if (ended || !loaded || dur <= 0) return; ended = true; save(true)
+    val n = next(); if (n == null || !Settings.b("autoNext")) { finish(); return }
+    nextJob = App.scope.launch {
+      val l = Core.labels(listOf(n.second))[0]; val s = text("", 15f, Ui.DIM); val go = pill("Play now", R.drawable.i_play, true) { nextJob?.cancel(); play(n.first) }
+      nextBox.removeAllViews(); nextBox.addView(text(listOf(l.title, l.sub.replaceFirstChar { it.lowercase() }).filter { it.isNotEmpty() }.joinToString(", "), 18f, Color.WHITE, Ui.semi, 2)); nextBox.addView(s, lp(WRAP, WRAP, t = dp(5)))
+      nextBox.addView(row(this@PlayerActivity) { addView(go); addView(pill("Stop") { nextJob?.cancel(); finish() }, lp(WRAP, WRAP, l = dp(10))) }, lp(FILL, WRAP, t = dp(14)))
+      if (openPanel.isNotEmpty()) closePanel(); hide(); nextBox.visibility = View.VISIBLE; go.requestFocus(); for (i in 8 downTo 1) { s.text = "Starts in $i"; delay(1000) }; play(n.first)
+    }
+  }
+  /** The next (or previous) episode: how to open it, and its file name. */
+  private fun next(step: Int = 1): Pair<suspend () -> PlayItem, String>? {
+    val t = item.torrent
+    if (t != null) {
+      val f = t.files.getOrNull(t.files.indexOfFirst { it.index == item.fileIndex } + step) ?: return null
+      val open: suspend () -> PlayItem = { val n = Core.labels(listOf(f.name))[0]; PlayItem("torrent:${t.hash}:${f.index}", withContext(Dispatchers.IO) { App.torrents.stream(t, f) }, f.name, n.title, n.sub, t.name, t, f.index) }
+      return open to f.name
+    }
+    val i = siblings.indexOfFirst { it.path == item.key }; if (i < 0) return null; val f = siblings.getOrNull(i + step) ?: return null
+    val open: suspend () -> PlayItem = { val n = Core.labels(listOf(f.name))[0]; PlayItem(f.path, f.path, f.name, n.title, n.sub, f.parentFile?.name) }
+    return open to f.name
+  }
+  private fun play(f: suspend () -> PlayItem) { App.scope.launch {
+    save(ended); nextBox.visibility = View.GONE
+    try { item = f(); Now.item = item; if (tvOutput) { tvOutput = false; subText.text = ""; set("hwdec", decoder()); set("vo", "gpu-next") }; say("Opening"); drawTitle(); load(); show() } catch (e: Exception) { toast(e.message ?: "It did not start"); finish() }
+  } }
+  private fun save(done: Boolean = false) {
+    if (!loaded || dur < 90 || pos <= 0) return; val seen = done || pos / dur > .95
+    History.put(Watched(item.key, item.title, item.sub, if (seen) 0.0 else pos, dur, System.currentTimeMillis(), seen, item.torrent?.source)); saved = System.currentTimeMillis()
+  }
+  private fun say(s: String) { status.text = s; status.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE }
+  private suspend fun tick() {
+    if (mpv == null) return; if (System.currentTimeMillis() - saved > 10000 && !paused && !ended) save()
+    val s = if (item.torrent != null && (ctl.visibility == View.VISIBLE || status.visibility == View.VISIBLE)) withContext(Dispatchers.IO) { App.torrents.state() } else null; val line = s?.let { "${bytes(it.speed.toLong())}/s from ${it.peers} people" }
+    if (ctl.visibility == View.VISIBLE && seekTo == null) { time.text = hms(pos); remain.text = if (dur > 0) "−" + hms(dur - pos) else ""; bar.part = if (dur > 0) (pos / dur).toFloat() else 0f; if (line != null) info.text = listOf(item.sub, line).filter { it.isNotEmpty() }.joinToString("  ") }
+    if (line != null && status.visibility == View.VISIBLE && pos == 0.0) say("Opening, $line")
+  }
+
+  // ---------- picture ----------
+  private fun isHdr() = gamma == "pq" || gamma == "hlg"
+  @Suppress("DEPRECATION") private fun tvHdr(): Boolean { val d = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay; return d?.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true }
+  /** HDR films go straight from the video chip to the TV, because only that path carries real HDR on Android. */
+  private fun chooseOutput() {
+    if (mpv == null || gamma.isEmpty()) return; val want = isHdr() && Settings.s("hdr") == "tv" && tvHdr() && Settings.b("hwdec"); if (want == tvOutput) return
+    tvOutput = want; Log.i(TAG, "output: " + if (want) "TV HDR" else "engine")
+    if (want) { set("hwdec", "mediacodec"); set("vo", "mediacodec_embed") } else { subText.text = ""; set("hwdec", decoder()); set("vo", "gpu-next") }
+  }
+  private fun matchRate() {
+    if (!Settings.b("matchRate") || fps < 10 || Build.VERSION.SDK_INT < 30) return; val s = video.holder.surface ?: return; if (!s.isValid) return
+    try { if (Build.VERSION.SDK_INT >= 31) s.setFrameRate(fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS) else s.setFrameRate(fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) } catch (e: Exception) { Log.w(TAG, "frame rate", e) }
+  }
+  private fun applyPicture() {
+    val a = "Anime4K_"; val ds = listOf(a + "AutoDownscalePre_x2", a + "AutoDownscalePre_x4"); val l = ArrayList<String>()
+    when (Settings.s("anime")) {
+      "fast" -> { l += a + "Clamp_Highlights"; l += a + "Restore_CNN_S"; l += a + "Upscale_CNN_x2_S" }
+      "good" -> { l += a + "Clamp_Highlights"; l += a + "Restore_CNN_M"; l += a + "Upscale_CNN_x2_M"; l += ds; l += a + "Upscale_CNN_x2_S" }
+      "best" -> { l += a + "Clamp_Highlights"; l += a + "Restore_CNN_VL"; l += a + "Upscale_CNN_x2_VL"; l += ds; l += a + "Upscale_CNN_x2_M" }
+    }
+    if (Settings.d("vibrance") > 0) l += "vibrance"; if (Settings.d("sharpness") > 0) l += "sharpen"; if (Settings.d("black") > 0) l += "levels"
+    set("glsl-shader-opts", "vibrance=${Settings.d("vibrance")},sharpness=${Settings.d("sharpness")},black_level=${Settings.d("black")}")
+    set("glsl-shaders", l.joinToString(":") { File(filesDir, "mpv/shaders/$it.glsl").path })
+    for (k in listOf("saturation", "contrast", "brightness", "gamma")) set(k, Settings.i(k).toString()); set("panscan", if (Settings.b("fill")) "1.0" else "0.0")
+  }
+  private fun applySubs() {
+    val box = Settings.b("subBox"); set("sub-font-size", Settings.i("subSize").toString()); set("sub-pos", Settings.i("subPos").toString()); set("sub-color", Settings.s("subColor")); set("sub-border-style", if (box) "background-box" else "outline-and-shadow"); set("sub-back-color", if (box) "#B0000000" else "#80000000")
+    subText.textSize = Settings.i("subSize") * .55f; subText.translationY = -dp((100 - Settings.i("subPos")) * 5).toFloat(); try { subText.setTextColor(Color.parseColor(Settings.s("subColor"))) } catch (_: Exception) { }
+  }
+  private fun applySound() { set("af", if (Settings.b("night")) "lavfi=[dynaudnorm=f=300:g=21:p=0.85:m=6:s=12]" else "") }
+
+  // ---------- subtitles ----------
+  private fun tracks(type: String): List<Track> {
+    val m = mpv ?: return emptyList(); val n = m.getPropertyInt("track-list/count") ?: 0
+    return (0 until n).mapNotNull { i -> val g = { k: String -> m.getPropertyString("track-list/$i/$k") ?: "" }; if (g("type") != type) null else Track(g("id").toIntOrNull() ?: 0, type, g("lang"), g("title"), g("codec"), g("external") == "yes", g("selected") == "yes", g("demux-channel-count")) }
+  }
+  private val alias = mapOf("rum" to "ro", "ron" to "ro", "ger" to "de", "deu" to "de", "fre" to "fr", "fra" to "fr", "cze" to "cs", "ces" to "cs", "slo" to "sk", "slk" to "sk", "gre" to "el", "ell" to "el", "dut" to "nl", "nld" to "nl", "chi" to "zh", "zho" to "zh", "per" to "fa", "fas" to "fa", "pob" to "pt-br")
+  private fun two(l: String): String { val x = l.lowercase().replace('_', '-'); alias[x]?.let { return it }; if (x == "pt-br") return x; val y = x.substringBefore('-'); if (y.length == 2) return y; return alias[y] ?: Locale.getISOLanguages().firstOrNull { c -> try { Locale(c).isO3Language == y } catch (_: Exception) { false } } ?: y }
+  private fun langName(l: String) = if (l.isEmpty()) "Unknown language" else Locale(two(l).substringBefore('-')).getDisplayLanguage(Locale.ENGLISH).ifEmpty { l }
+  private suspend fun search(): Found? {
+    searching = true; if (openPanel == "subs") drawPanel()
+    return try { Core.search(item.name, item.folder, Settings.langs(), fps.takeIf { it > 0 }).also { found = it } } catch (e: Exception) { Log.w(TAG, "subs", e); null } finally { searching = false; if (openPanel == "subs") drawPanel() }
+  }
+  private fun autoSubs() {
+    autoJob?.cancel(); val first = Settings.langs().firstOrNull() ?: return; if (item.key.startsWith("http")) return; val me = item.key
+    autoJob = App.scope.launch {
+      delay(1500); if (mpv == null || item.key != me || dur < 600) return@launch; if (tracks("sub").any { two(it.lang) == first && !it.title.contains("forced", true) }) return@launch
+      val f = search() ?: return@launch; if (item.key != me || !f.confident) return@launch; val s = f.subs.firstOrNull { it.code == first && it.score >= 45 } ?: return@launch
+      if (add(s, f)) toast("${s.lang} subtitle found on ${s.source}")
+    }
+  }
+  private suspend fun add(s: Subtitle, f: Found): Boolean = try {
+    val file = Core.download(s, f.query, File(cacheDir, "subs/" + item.name.substringBeforeLast('.').take(100).replace('/', '_')).path); mpv?.command(arrayOf("sub-add", file, "select", s.source, s.code)); true
+  } catch (e: Exception) { Log.w(TAG, "sub", e); toast("This subtitle did not download. Try another one."); false }
+
+  // ---------- controls ----------
+  private fun drawTitle() { name.text = item.title; info.text = item.sub }
+  private fun drawButtons() {
+    val had = buttons.focusedChild?.tag; buttons.removeAllViews()
+    fun add(tag: String, s: String, i: Int, on: Boolean = false, f: () -> Unit) { val p = pill(s, i, on) { f(); later() }; p.tag = tag; if (s.isEmpty()) p.contentDescription = tag; buttons.addView(p, lp(WRAP, WRAP, r = dp(10))) }
+    add("Play or pause", "", if (paused) R.drawable.i_play else R.drawable.i_pause) { toggle() }
+    if (next(-1) != null) add("Previous", "", R.drawable.i_prev) { next(-1)?.let { play(it.first) } }; if (next() != null) add("Next", "", R.drawable.i_next) { next()?.let { play(it.first) } }
+    add("subs", "Subtitles", R.drawable.i_subs) { panel("subs") }; add("sound", "Sound", R.drawable.i_audio) { panel("sound") }; add("picture", "Picture", R.drawable.i_picture) { panel("picture") }
+    if (!tvOutput) add("anime", if (Settings.s("anime") == "off") "Anime4K off" else "Anime4K on", R.drawable.i_wand, Settings.s("anime") != "off") { anime() }
+    if (had != null) buttons.findViewWithTag<View>(had)?.requestFocus()
+  }
+  private fun anime() { val c = Settings.s("anime"); if (c != "off") { animeMode = c; Settings["anime"] = "off" } else Settings["anime"] = animeMode; applyPicture(); drawButtons() }
+  private fun toggle() { if (!ended) mpv?.setPropertyBoolean("pause", !paused) }
+  private fun show() { ctl.visibility = View.VISIBLE; header.visibility = View.VISIBLE; App.scope.launch { tick() }; if (openPanel.isEmpty() && buttons.focusedChild == null) buttons.getChildAt(0)?.requestFocus(); later() }
+  private fun hide() { if (openPanel.isNotEmpty()) return; ctl.visibility = View.GONE; header.visibility = View.GONE }
+  private fun later() { hideJob?.cancel(); hideJob = App.scope.launch { delay(5000); if (!paused && openPanel.isEmpty() && status.visibility != View.VISIBLE) hide() } }
+  private fun seek(dir: Int, repeat: Int) {
+    if (dur <= 0) return; val step = Settings.i("seek") * when { repeat > 25 -> 12; repeat > 10 -> 6; repeat > 3 -> 2; else -> 1 }; val t = ((seekTo ?: pos) + dir * step).coerceIn(0.0, maxOf(0.0, dur - 3)); seekTo = t
+    ctl.visibility = View.VISIBLE; header.visibility = View.VISIBLE; time.text = hms(t); remain.text = "−" + hms(dur - t); bar.part = (t / dur).toFloat(); later()
+    seekJob?.cancel(); seekJob = App.scope.launch { delay(if (repeat > 0) 350 else 180); pos = t; mpv?.command(arrayOf("seek", String.format(Locale.ROOT, "%.2f", t), "absolute")); delay(500); seekTo = null }
+  }
+
+  // ---------- side panel ----------
+  private fun panel(p: String) { openPanel = p; ctl.visibility = View.GONE; header.visibility = View.GONE; side.visibility = View.VISIBLE; drawPanel(true) }
+  private fun closePanel() { val p = openPanel; openPanel = ""; side.visibility = View.GONE; side.removeAllViews(); show(); buttons.findViewWithTag<View>(p)?.requestFocus() }
+  private fun drawPanel(first: Boolean = false) {
+    val old = side.getChildAt(0) as? LinearLayout; val at = old?.let { b -> (0 until b.childCount).firstOrNull { b.getChildAt(it).isFocused } }; val label = at?.let { (old.getChildAt(it).tag as? Item)?.title }; val y = side.scrollY
+    val (t, l) = when (openPanel) { "subs" -> "Subtitles" to subItems(); "sound" -> "Sound" to soundItems(); "picture" -> "Picture" to pictureItems(); else -> return }
+    val c = col(this); c.addView(text(t, 22f, Color.WHITE, Ui.wide), lp(WRAP, WRAP, l = dp(14), b = dp(10)))
+    for (x in l) if (x.head) c.addView(text(x.title, 14.5f, Ui.DIM, Ui.semi), lp(WRAP, WRAP, l = dp(14), t = dp(16), b = dp(6))) else {
+      val r = RowView(this); r.show(x); r.tag = x
+      if (x.step != null) r.setOnKeyListener { _, k, e -> val d = when (k) { KeyEvent.KEYCODE_DPAD_LEFT -> -1; KeyEvent.KEYCODE_DPAD_RIGHT -> 1; else -> 0 }; if (d != 0 && e.action == KeyEvent.ACTION_DOWN) { x.step.invoke(d); drawPanel() }; d != 0 }
+      c.addView(r, lp(FILL, WRAP, b = dp(2)))
+    }
+    side.removeAllViews(); side.addView(c); val rows = (0 until c.childCount).map { c.getChildAt(it) }.filterIsInstance<RowView>()
+    val f = (if (first || label == null) null else rows.firstOrNull { (it.tag as Item).title == label }) ?: at?.let { c.getChildAt(minOf(it, c.childCount - 1)) as? RowView } ?: rows.firstOrNull()
+    side.scrollTo(0, if (first) 0 else y); f?.requestFocus()
+  }
+  private fun adjust(k: String, title: String, sub: String, lo: Double, hi: Double, by: Double, show: (Double) -> String, apply: () -> Unit) = Item(title, sub, value = "‹  ${show(Settings.d(k))}  ›", step = { d -> val v = (Math.round((Settings.d(k) + d * by) / by) * by).coerceIn(lo, hi); Settings[k] = if (by >= 1) v.toInt() else Math.round(v * 1000) / 1000.0; apply() }) { }
+  private fun flip(k: String, title: String, sub: String, apply: () -> Unit) = Item(title, sub, on = Settings.b(k)) { Settings[k] = !Settings.b(k); apply(); drawPanel() }
+  private fun signed(v: Double) = (if (v > 0) "+" else "") + v.toInt()
+  private fun pct(v: Double) = if (v <= 0) "Off" else "${Math.round(v * 100)}%"
+  private fun pictureItems(): List<Item> {
+    val l = ArrayList<Item>(); val p = { applyPicture() }; val hdr = tvHdr() && Settings.s("hdr") == "tv"
+    l += Item("HDR films", when { !tvHdr() -> "The TV does not report HDR to this box, so HDR films are converted to a normal picture."; hdr -> "The TV gets real HDR and shows it itself. Anime4K and the colour controls rest during HDR films."; else -> "Converted to a normal picture, so Anime4K and all controls work." }, value = if (hdr) "TV's own HDR" else "Converted", idle = !tvHdr()) { if (tvHdr()) { Settings["hdr"] = if (hdr) "map" else "tv"; chooseOutput(); drawPanel(); drawButtons() } }
+    fun rest(x: Item) { l += if (tvOutput) Item(x.title, "", x.icon, x.value, x.on, idle = true) { } else x }
+    val modes = listOf("off" to "Off", "fast" to "Fast", "good" to "Good", "best" to "Best"); val m = modes.indexOfFirst { it.first == Settings.s("anime") }.coerceAtLeast(0)
+    l += Item("Sharpening", head = true)
+    rest(Item("Anime4K", "Sharpens anime. Good and Best need a strong box, such as an Nvidia Shield. Go down a step if the picture stutters.", value = "‹  ${modes[m].second}  ›", step = { d -> Settings["anime"] = modes[(m + d).coerceIn(0, 3)].first; applyPicture(); drawButtons() }) { })
+    rest(adjust("sharpness", "Sharpness", "Works on every video.", 0.0, 2.0, .1, ::pct, p)); l += Item("Colour", head = true)
+    rest(adjust("vibrance", "Vibrancy", "Lifts dull colours and leaves strong ones alone.", 0.0, 2.0, .1, ::pct, p)); rest(adjust("saturation", "Saturation", "", -100.0, 100.0, 5.0, ::signed, p)); rest(adjust("contrast", "Contrast", "", -50.0, 50.0, 2.0, ::signed, p)); rest(adjust("brightness", "Brightness", "", -50.0, 50.0, 2.0, ::signed, p)); rest(adjust("gamma", "Midtones", "", -50.0, 50.0, 2.0, ::signed, p))
+    rest(adjust("black", "Deeper blacks", "", 0.0, .06, .005, { if (it <= 0) "Off" else "${Math.round(it / .06 * 100)}%" }, p)); rest(flip("fill", "Fill the screen", "Trims the edges so wide films have no black bars.", p))
+    if (!tvOutput) l += Item("Reset the picture") { for (k in listOf("vibrance", "sharpness", "black")) Settings[k] = 0.0; for (k in listOf("saturation", "contrast", "brightness", "gamma")) Settings[k] = 0; Settings["anime"] = "off"; Settings["fill"] = false; applyPicture(); drawPanel(); drawButtons() }
+    return l
+  }
+  private fun soundItems(): List<Item> {
+    val l = ArrayList<Item>()
+    for (t in tracks("audio")) l += Item(langName(t.lang), listOf(t.title, t.codec.uppercase(), if (t.channels.isEmpty()) "" else t.channels + " channels").filter { it.isNotEmpty() }.joinToString("  "), value = if (t.selected) "On" else null) { set("aid", t.id.toString()); drawPanel() }
+    val d = mpv?.getPropertyDouble("audio-delay") ?: 0.0; l += Item("Adjust", head = true)
+    l += Item("Sound delay", "If lips and voices do not match.", value = "‹  ${Math.round(d * 1000)} ms  ›", step = { x -> mpv?.setPropertyDouble("audio-delay", Math.round((d + x * .05) * 100) / 100.0) }) { }
+    l += flip("night", "Night mode", "Makes quiet voices louder and loud scenes softer.") { applySound() }
+    val v = mpv?.getPropertyDouble("speed") ?: 1.0; l += Item("Speed", value = "‹  ${Math.round(v * 100)}%  ›", step = { x -> mpv?.setPropertyDouble("speed", (Math.round((v + x * .05) * 100) / 100.0).coerceIn(.5, 2.0)) }) { }
+    return l
+  }
+  private fun subItems(): List<Item> {
+    val l = ArrayList<Item>(); val ts = tracks("sub"); val pictures = listOf("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle")
+    l += Item("Off", value = if (ts.none { it.selected }) "On" else null) { set("sid", "no"); drawPanel() }
+    for (t in ts) l += Item(langName(t.lang), listOf(t.title, if (t.external) "" else "In the film", if (tvOutput && t.codec in pictures) "Picture subtitle, not shown with the TV's own HDR" else "").filter { it.isNotEmpty() }.joinToString("  "), value = if (t.selected) "On" else null) { set("sid", t.id.toString()); drawPanel() }
+    val d = mpv?.getPropertyDouble("sub-delay") ?: 0.0; l += Item("Timing and look", head = true)
+    l += Item("Timing", "Right if the text comes too early, left if it comes too late.", value = "‹  ${if (d > 0) "+" else ""}${String.format(Locale.ROOT, "%.1f", d)} s  ›", step = { x -> mpv?.setPropertyDouble("sub-delay", Math.round((d + x * .1) * 10) / 10.0) }) { }
+    l += adjust("subSize", "Size", "", 20.0, 90.0, 5.0, { it.toInt().toString() }, ::applySubs); l += adjust("subPos", "Height on screen", "", 50.0, 100.0, 5.0, { if (it >= 100) "Bottom" else "${(100 - it).toInt()}% up" }, ::applySubs); l += flip("subBox", "Dark box behind the text", "", ::applySubs)
+    l += Item("Find on the internet", head = true); val f = found
+    if (searching) l += Item("Searching", icon = R.drawable.i_refresh, idle = true) { }
+    else if (f == null) l += Item("Search for subtitles", item.title, R.drawable.i_down) { App.scope.launch { if (search() == null) toast("The subtitle sites did not answer") } }
+    else {
+      if (f.subs.isEmpty()) l += Item("Nothing found", (listOf("For ${f.title.ifEmpty { item.title }}") + f.errors).joinToString("\n")) { App.scope.launch { search() } }
+      for (k in Settings.langs()) for (s in f.subs.filter { it.code == k }.take(12)) l += Item("${s.lang}, ${s.score}%", s.release + "\n" + s.source, R.drawable.i_down) { App.scope.launch { if (add(s, f)) { toast("${s.lang} subtitle added"); if (openPanel == "subs") drawPanel() } } }
+    }
+    return l
+  }
+
+  // ---------- the remote ----------
+  override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+    val k = e.keyCode; val down = e.action == KeyEvent.ACTION_DOWN; val once = down && e.repeatCount == 0
+    when (k) {
+      KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> { if (once) { toggle(); show() }; return true }
+      KeyEvent.KEYCODE_MEDIA_PLAY -> { if (once) mpv?.setPropertyBoolean("pause", false); return true }
+      KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (once) { mpv?.setPropertyBoolean("pause", true); show() }; return true }
+      KeyEvent.KEYCODE_MEDIA_STOP -> { if (once) finish(); return true }
+      KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) seek(-1, e.repeatCount); return true }
+      KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) seek(1, e.repeatCount); return true }
+      KeyEvent.KEYCODE_MEDIA_NEXT -> { if (once) next()?.let { play(it.first) }; return true }
+      KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (once) next(-1)?.let { play(it.first) }; return true }
+      KeyEvent.KEYCODE_CAPTIONS -> { if (once) { if (openPanel == "subs") closePanel() else panel("subs") }; return true }
+      KeyEvent.KEYCODE_MENU -> { if (once) { if (openPanel.isNotEmpty()) closePanel() else panel("picture") }; return true }
+    }
+    if (openPanel.isEmpty() && nextBox.visibility != View.VISIBLE) {
+      val sideways = k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT
+      if (ctl.visibility != View.VISIBLE || (sideways && seekTo != null)) when (k) {
+        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) seek(if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1, e.repeatCount); return true }
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (once) { toggle(); show() }; return true }
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) show(); return true }
+      }
+      if (down) later()
+    }
+    return super.dispatchKeyEvent(e)
+  }
+  override fun onTouchEvent(e: MotionEvent): Boolean { if (e.action == MotionEvent.ACTION_DOWN && openPanel.isNotEmpty()) closePanel(); return super.onTouchEvent(e) }
+  @Deprecated("Deprecated in Java") override fun onBackPressed() { when { nextBox.visibility == View.VISIBLE -> { nextJob?.cancel(); finish() }; openPanel.isNotEmpty() -> closePanel(); ctl.visibility == View.VISIBLE && !paused -> hide(); else -> { save(); finish() } } }
+}

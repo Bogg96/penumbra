@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs>
+<radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset=".66" stop-color="#2c6fb0" stop-opacity="0"/><stop offset=".7" stop-color="#eaf5ff"/><stop offset=".74" stop-color="#7cc4ff"/><stop offset=".86" stop-color="#2c6fb0" stop-opacity=".45"/><stop offset="1" stop-color="#0b2540" stop-opacity="0"/></radialGradient>
+<linearGradient id="f" x1="0" x2="1"><stop offset="0" stop-color="#4f9fe6" stop-opacity="0"/><stop offset=".45" stop-color="#9fd3ff"/><stop offset=".6" stop-color="#fff"/><stop offset=".75" stop-color="#9fd3ff"/><stop offset="1" stop-color="#4f9fe6" stop-opacity="0"/></linearGradient>
+<radialGradient id="s" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff"/><stop offset=".25" stop-color="#d5ecff"/><stop offset="1" stop-color="#7cc4ff" stop-opacity="0"/></radialGradient></defs>
+<rect width="256" height="256" rx="56" fill="#000"/><circle cx="128" cy="128" r="112" fill="url(#g)"/><circle cx="120" cy="128" r="77" fill="#000"/>
+<rect x="24" y="125" width="220" height="6" fill="url(#f)"/><circle cx="203" cy="128" r="30" fill="url(#s)"/>
+<path d="M104 94v68l54-34z" fill="#eef6fd"/></svg>

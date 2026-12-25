@@ -24,7 +24,7 @@ node -e "const p=require('./package.json');p.version='$VER';delete p.devDependen
 cp main.js preload.cjs settings.js engine.js picture.js names.js subs.js updater.js cast.js sync-worker.mjs torrent-worker.mjs "$R/app/"; cp -r ui vendor "$R/app/"; rm -f "$R/app/ui/icon.svg"
 "$H/engine.sh" "$R/engine" "$CACHE"; cp -r "$ROOT/shaders" licenses "$R/"
 x86_64-w64-mingw32-gcc -O2 -s -municode -o "$R/bin/hdrctl.exe" native/hdrctl.c -ldxgi -ldxguid -luser32 -lgdi32 2>/dev/null || x86_64-w64-mingw32-gcc -O2 -s -o "$R/bin/hdrctl.exe" native/hdrctl.c -ldxgi -ldxguid -luser32 -lgdi32
-mkdir "$W/tool"; cd "$W/tool"; npm init -y >/dev/null; npm i --no-audit --no-fund resedit@3.1.1 >/dev/null
+mkdir "$W/tool"; cd "$W/tool"; cp "$H/tool/package.json" "$H/tool/package-lock.json" .; npm ci --ignore-scripts --no-audit --no-fund >/dev/null
 node --input-type=commonjs -e "
 const fs=require('fs');(async()=>{const R=await import('$W/tool/node_modules/resedit/dist/index.js').then(m=>m.default||m).catch(()=>require('resedit'));const f='$O/Penumbra.exe';const exe=R.NtExecutable.from(fs.readFileSync(f),{ignoreCert:true});const res=R.NtExecutableResource.from(exe);const ico=R.Data.IconFile.from(fs.readFileSync('$H/ui/icon.ico'));
 const g=R.Resource.IconGroupEntry.fromEntries(res.entries);R.Resource.IconGroupEntry.replaceIconsForResource(res.entries,g[0].id,g[0].lang,ico.icons.map(i=>i.data));

@@ -1,0 +1,1 @@
+{ "name": "penumbra-build-tool", "private": true, "dependencies": { "resedit": "3.1.1" } }

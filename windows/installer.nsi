@@ -78,6 +78,11 @@ Function .onInit
   ${GetOptions} $R0 "/RUN" $R1
   ${IfNot} ${Errors}
     StrCpy $Auto 1
+    System::Call 'kernel32::CreateMutex(p 0, i 0, t "PenumbraUpdate") p .r1 ?e'
+    Pop $0
+    ${If} $0 = 183 ; an update is already running
+      Abort
+    ${EndIf}
     SetSilent normal
     SetAutoClose true
   ${EndIf}
@@ -143,7 +148,7 @@ Function UpdateWindow
     IntOp $R7 $R7 - $R6
     IntOp $R7 $R7 / 2
     IntOp $R3 $R3 + $R7
-    System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i R2, i R3, i R4, i R8, i 0x44)'
+    System::Call 'user32::SetWindowPos(p $HWNDPARENT, p -1, i R2, i R3, i R4, i R8, i 0x40)' ; stays on top, so it is not lost behind Penumbra
     BringToFront
     ; Penumbra waits for this before it closes, so that there is always something on the screen
     CreateDirectory "$TEMP\penumbra-update"

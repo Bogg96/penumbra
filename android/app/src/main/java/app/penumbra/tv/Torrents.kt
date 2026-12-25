@@ -89,7 +89,7 @@ class Torrents(private val dir: File, private val usb: () -> List<File>) {
     val o = cur ?: return; cur = null; file = null; try { sm?.remove(o.handle) } catch (e: Exception) { Log.w(TAG, "torrent", e) }
     if (!Settings.b("keepTorrents")) Thread { Thread.sleep(800); wipe() }.start()
   }
-  fun wipe() { if (cur == null) for (d in listOf(dir) + usb()) d.listFiles()?.forEach { it.deleteRecursively() } }
+  @Synchronized fun wipe() { if (cur == null) for (d in listOf(dir) + usb()) d.listFiles()?.forEach { it.deleteRecursively() } }
   /** Where kept films are, for the list on the left. */
   fun kept(): File? = dir.takeIf { Settings.b("keepTorrents") && !it.listFiles().isNullOrEmpty() }
 }

@@ -1,14 +1,12 @@
 #!/bin/bash
 # Builds the Windows setup file on Linux (GitHub does this for every release).
 #   windows/build.sh <output folder>
-# Needs: node, nsis, gcc-mingw-w64-x86-64, unzip, curl
+# Needs: node, nsis, gcc-mingw-w64-x86-64, unzip, curl, zstd
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$H"); mkdir -p "${1:-$ROOT/out}"; OUT=$(cd "${1:-$ROOT/out}" && pwd)
 VER=$(tr -d ' \r\n' < "$ROOT/VERSION"); [[ $VER =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION must look like 1.2.3"; exit 1; }
 CACHE=${PENUMBRA_CACHE:-$ROOT/.cache}; mkdir -p "$CACHE"; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; O=$W/Penumbra; mkdir -p "$O"
 get () { [ -f "$CACHE/$2" ] && echo "$3  $CACHE/$2" | sha256sum -c --quiet 2>/dev/null || { curl -fL --retry 4 -o "$CACHE/$2" "$1"; echo "$3  $CACHE/$2" | sha256sum -c --quiet; }; }
-# Playback engine: mpv 0.42.0 with its libraries, taken unmodified from MSYS2 (see engine-packages.txt)
-get https://github.com/Bogg96/penumbra/releases/download/engine-1/engine-1.zip engine-1.zip 5832c5f6299e63d28d989c8a6f3ad900b6efae28724b89d3f6337517e5729948
 EV=$(node -p "require('$H/package-lock.json').packages['node_modules/electron'].version")
 get https://github.com/electron/electron/releases/download/v$EV/electron-v$EV-win32-x64.zip electron-$EV.zip "$(cat "$H/electron.sha256")"
 
@@ -24,7 +22,7 @@ rm -rf node_modules/onnxruntime-web/lib node_modules/onnxruntime-web/docs node_m
 R=$O/resources; mkdir -p "$R/app" "$R/bin"; cp -r node_modules "$R/app/"; cd "$H"
 node -e "const p=require('./package.json');p.version='$VER';delete p.devDependencies;require('fs').writeFileSync('$R/app/package.json',JSON.stringify(p,null,1))"
 cp main.js preload.cjs settings.js engine.js picture.js names.js subs.js updater.js cast.js sync-worker.mjs torrent-worker.mjs "$R/app/"; cp -r ui vendor "$R/app/"; rm -f "$R/app/ui/icon.svg"
-unzip -q "$CACHE/engine-1.zip" -d "$R/engine"; cp -r "$ROOT/shaders" licenses "$R/"
+"$H/engine.sh" "$R/engine" "$CACHE"; cp -r "$ROOT/shaders" licenses "$R/"
 x86_64-w64-mingw32-gcc -O2 -s -municode -o "$R/bin/hdrctl.exe" native/hdrctl.c -ldxgi -ldxguid -luser32 -lgdi32 2>/dev/null || x86_64-w64-mingw32-gcc -O2 -s -o "$R/bin/hdrctl.exe" native/hdrctl.c -ldxgi -ldxguid -luser32 -lgdi32
 mkdir "$W/tool"; cd "$W/tool"; npm init -y >/dev/null; npm i --no-audit --no-fund resedit@3.1.1 >/dev/null
 node --input-type=commonjs -e "

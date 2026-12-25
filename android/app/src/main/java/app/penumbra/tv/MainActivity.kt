@@ -42,6 +42,7 @@ class MainActivity : Activity() {
     empty = text("", 17f, Ui.DIM).apply { setPadding(dp(14), dp(20), dp(40), 0) }
     rail = col(this) { setBackgroundColor(Color.parseColor("#07090C")); setPadding(dp(18), dp(30), dp(14), dp(24)) }; head = row(this) { setPadding(dp(14), 0, 0, dp(8)) }
     setContentView(LinearLayout(this).apply { setBackgroundColor(Color.BLACK); addView(rail, lp(dp(250), FILL)); addView(col(context) { setPadding(dp(26), dp(30), dp(40), 0); addView(head, lp(FILL, dp(52))); addView(empty); addView(list, lp(FILL, 0, 1f)) }, lp(0, FILL, 1f)) })
+    if (b == null && !Settings.b("keepTorrents")) Thread { App.torrents.wipe() }.start() // left over if the TV was switched off while watching
     App.updater.listeners += onUpdate; drawRail(); open("recent"); if (b == null) incoming(intent)
     if (Settings.b("updates")) App.scope.launch { try { App.updater.check() } catch (e: Exception) { Log.i(TAG, "update check: ${e.message}") } }
   }

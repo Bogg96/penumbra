@@ -1,0 +1,59 @@
+name: Release
+# Press "Run workflow" to build both programs from main and publish them. Everyone then gets the Update button.
+on: { workflow_dispatch: {} }
+permissions: { contents: write }
+concurrency: release
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs: { version: '${{ steps.v.outputs.version }}', go: '${{ steps.v.outputs.go }}', key: '${{ steps.v.outputs.key }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env: { GH_TOKEN: '${{ github.token }}', KEY: '${{ secrets.ANDROID_SIGNING }}' }
+        run: |
+          V=$(tr -d ' \r\n' < VERSION); echo "version=$V" >> "$GITHUB_OUTPUT"; grep -q "^## $V$" CHANGELOG.md || { echo "CHANGELOG.md has nothing about $V"; exit 1; }
+          if gh release view "v$V" >/dev/null 2>&1; then echo "go=no" >> "$GITHUB_OUTPUT"; echo "v$V is already published"; else echo "go=yes" >> "$GITHUB_OUTPUT"; fi
+          if [ -n "$KEY" ]; then echo "key=yes" >> "$GITHUB_OUTPUT"; else echo "key=no" >> "$GITHUB_OUTPUT"; echo "::warning::The secret ANDROID_SIGNING is missing, so this release has no TV app"; fi
+  windows:
+    needs: check
+    if: needs.check.outputs.go == 'yes'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: actions/cache@v4
+        with: { path: .cache, key: "win-${{ hashFiles('windows/engine-packages.txt', 'windows/electron.sha256') }}" }
+      - run: sudo apt-get update && sudo apt-get install -y nsis gcc-mingw-w64-x86-64 zstd
+      - run: windows/build.sh out
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: out/Penumbra-Setup.exe, compression-level: 0 }
+  android:
+    needs: check
+    if: needs.check.outputs.go == 'yes' && needs.check.outputs.key == 'yes'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - env: { KEY: '${{ secrets.ANDROID_SIGNING }}', PENUMBRA_KEYSTORE_PASSWORD: penumbra }
+        run: |
+          export PENUMBRA_KEYSTORE="$RUNNER_TEMP/penumbra.p12"; echo "$KEY" | tr -d ' \r\n' | base64 -d > "$PENUMBRA_KEYSTORE"
+          android/build.sh out; mv out/app-release.apk out/Penumbra-TV.apk; "$ANDROID_HOME"/build-tools/36.0.0/apksigner verify out/Penumbra-TV.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: out/Penumbra-TV.apk, compression-level: 0 }
+  publish:
+    needs: [check, windows, android]
+    if: always() && needs.windows.result == 'success' && needs.android.result != 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - env: { GH_TOKEN: '${{ github.token }}', V: '${{ needs.check.outputs.version }}' }
+        run: |
+          node tools/manifest.js files; cd files; L=$(ls Penumbra-Setup.exe Penumbra-TV.apk latest.json 2>/dev/null)
+          gh release create "v$V" $L --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Penumbra $V" --notes-file notes.md --latest

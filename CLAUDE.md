@@ -1,0 +1,15 @@
+# Penumbra: notes for Claude
+
+Owner: Bogg96. One repository, two programs: `windows/` (Electron + mpv.exe) and `android/` (Kotlin + libmpv, for Android TV). When asked for a change, make it in **both** where it applies, then release.
+
+**Release:** edit `VERSION` (x.y.z), add `## x.y.z` with short plain-language bullets to `CHANGELOG.md` (users see them in the update window), push to `main`. Then the owner presses "Run workflow" at github.com/Bogg96/penumbra/actions/workflows/release.yml, which builds and publishes. Claude's session may not create releases, so do not try another way around that; `latest.json` in the newest release is what installed copies read. The TV app is only built when the repository secret `ANDROID_SIGNING` exists (base64 of the PKCS12 key, alias `penumbra`, password `penumbra`). Never replace that key: installed TV apps accept updates only from the same key.
+
+**Test before releasing:** push to the branch `tv-test` to run the TV app on an emulator (`tools/tv-test.sh`); pictures and logs are in the run's artifact `shots`. `tools/fake-tv.js` is a pretend TV for "Play on TV" (start Penumbra with `PENUMBRA_CAST_TEST=127.0.0.1`). `PENUMBRA_FEED` points the Windows updater at a test `latest.json`.
+
+**Things learned the hard way**
+- Windows: the mpv child window must stay above Chromium's "Intermediate D3D Window" (`native/hdrctl.c`, op `fit`), or the picture is black.
+- libplacebo 7.360+ raises colour strength with inverse tone mapping; `shaders/boost-colour.glsl` undoes that so the look matches mpv 0.40. In user shaders `linearize()` always uses the film's own curve, even at OUTPUT.
+- The engine reports RTX failures as warnings, not errors.
+- Android: keep torrents in internal storage (`filesDir`), not `getExternalFilesDir`; the shared-storage service can crash under libtorrent.
+- Do not add piracy sites or their search (1337x, streaming sites). Magnet links that the user pastes are fine.
+- Interface text is plain English for non-technical people, without jargon.

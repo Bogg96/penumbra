@@ -11,8 +11,25 @@ typedef struct { DISPLAYCONFIG_DEVICE_INFO_HEADER h; UINT32 value; UINT32 enc; U
 typedef struct { DISPLAYCONFIG_DEVICE_INFO_HEADER h; UINT32 value; } SETV;                                     /* 10, 16  */
 typedef struct { DISPLAYCONFIG_DEVICE_INFO_HEADER h; UINT32 value; UINT32 enc; UINT32 bits; UINT32 mode; } ACI2;/* 15      */
 static void hdr(DISPLAYCONFIG_DEVICE_INFO_HEADER *h, int type, int size, LUID a, UINT32 id) { h->type = type; h->size = size; h->adapterId = a; h->id = id; }
+/* The setup program unpacks everything into one temporary file, and copies the files from there. The size of that file, in KB,
+   says how far it is. While it is written, the size is only right when the file itself is asked. */
+static double unpacked(const FILETIME *since) {
+    WCHAR t[MAX_PATH], p[MAX_PATH * 2]; if (!GetTempPathW(MAX_PATH, t)) return 0; swprintf(p, MAX_PATH * 2, L"%lsns*.tmp", t); WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW(p, &d); double best = 0; if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || CompareFileTime(&d.ftCreationTime, since) < 0) continue;
+        swprintf(p, MAX_PATH * 2, L"%ls%ls", t, d.cFileName);
+        HANDLE f = CreateFileW(p, 0, 7, NULL, OPEN_EXISTING, 0, NULL); LARGE_INTEGER s; if (f == INVALID_HANDLE_VALUE) continue; if (GetFileSizeEx(f, &s) && s.QuadPart / 1024.0 > best) best = s.QuadPart / 1024.0; CloseHandle(f);
+    } while (FindNextFileW(h, &d));
+    FindClose(h); return best;
+}
 int main(int argc, char **argv) {
     const char *op = argc > 1 ? argv[1] : "status";
+    if (!strcmp(op, "progress") && argc > 3) { /* moves the bar of the setup window: progress <bar> <KB to unpack> */
+        HWND bar = (HWND)(ULONG_PTR)strtoull(argv[2], NULL, 10); double all = atof(argv[3]); int best = 0; FILETIME now; ULARGE_INTEGER u;
+        GetSystemTimeAsFileTime(&now); u.LowPart = now.dwLowDateTime; u.HighPart = now.dwHighDateTime; u.QuadPart -= 1200000000ULL; now.dwLowDateTime = u.LowPart; now.dwHighDateTime = u.HighPart; /* files of the last two minutes */
+        for (int i = 0; i < 9000 && IsWindow(bar) && all > 0; i++) { int n = (int)(unpacked(&now) / all * 940); if (n > 940) n = 940; if (n > best) { best = n; PostMessageW(bar, WM_USER + 2 /* PBM_SETPOS */, best, 0); } if (best >= 935) break; Sleep(80); }
+        return 0;
+    }
     if (!strcmp(op, "sparse")) { /* a file whose empty parts take no space and need no filling */
         int n = 0; LPWSTR *a = CommandLineToArgvW(GetCommandLineW(), &n); DWORD got = 0; if (!a || n < 3) return 1;
         HANDLE f = CreateFileW(a[2], GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL); if (f == INVALID_HANDLE_VALUE) return 2;

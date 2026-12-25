@@ -30,5 +30,5 @@ const fs=require('fs');(async()=>{const R=await import('$W/tool/node_modules/res
 const g=R.Resource.IconGroupEntry.fromEntries(res.entries);R.Resource.IconGroupEntry.replaceIconsForResource(res.entries,g[0].id,g[0].lang,ico.icons.map(i=>i.data));
 const n='$VER'.split('.').map(Number);const v=R.Resource.VersionInfo.fromEntries(res.entries)[0];v.setFileVersion(n[0],n[1],n[2],0,1033);v.setProductVersion(n[0],n[1],n[2],0,1033);const L={lang:1033,codepage:1200};v.removeStringValue(L,'SquirrelAwareVersion');v.setStringValues(L,{FileDescription:'Penumbra',ProductName:'Penumbra',CompanyName:'Bogg',LegalCopyright:'',OriginalFilename:'Penumbra.exe',InternalName:'Penumbra'});v.outputToResourceEntries(res.entries);res.outputResource(exe);fs.writeFileSync(f,Buffer.from(exe.generate()))})().catch(e=>{console.error(e);process.exit(1)})"
 if [ -n "${KEEP:-}" ]; then rm -rf "$KEEP"; cp -r "$O" "$KEEP"; fi
-cd "$H"; [ -n "${NOSETUP:-}" ] || makensis -V2 -DVER="$VER" -DSRC="$O" -DOUT="$OUT/Penumbra-Setup.exe" installer.nsi
+cd "$H"; [ -n "${NOSETUP:-}" ] || makensis -V2 -DVER="$VER" -DKB="$(find "$O" -type f -printf '%s\n' | awk '{s+=$1} END {print int(s/1024)}')" -DSRC="$O" -DOUT="$OUT/Penumbra-Setup.exe" installer.nsi
 ls -la "$OUT"

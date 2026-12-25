@@ -19,5 +19,6 @@ Owner: Bogg96. One repository, two programs: `windows/` (Electron + mpv.exe) and
 - Windows: in full screen the whole button layer is moved away while idle (`park`), so anything that must appear by itself has to call `unpark`.
 - `windows/discover.js` (films and series from Cinemeta, anime from AniList, both without a key) runs in both apps. The watched list is `list.json`, the same format in both. Discover shows information, trailers and official services only, never where to download.
 - Windows: episodes of a torrent stand in `queue` as `tor:<hash>:<file number>`. Decoder settings must be set before `loadfile`; changing them just after the start loses the first seconds.
+- Windows updates: `/RUN` makes `installer.nsi` show only a small window (also when an older version adds `/S`). It unpacks to `new\`, then swaps by renaming, so the old version stays usable until the last moment. The bar follows the temporary file that NSIS unpacks into (`hdrctl progress`), because NSIS itself counts files, not size.
 - Do not add piracy sites or their search (1337x, streaming sites). Magnet links that the user pastes are fine.
 - Interface text is plain English for non-technical people, without jargon.

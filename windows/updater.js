@@ -6,6 +6,8 @@ const newer = (a, b) => { const x = num(a); const y = num(b); for (let i = 0; i 
 class Updater {
   constructor ({ version, fetch, onState, log }) { this.version = version; this.fetch = fetch; this.onState = onState; this.log = log || (() => {}); this.state = { status: 'none' } }
   set (s) { this.state = { ...this.state, ...s }; this.onState(this.state) }
+  // Clears away the setup file after an update.
+  tidy () { setTimeout(() => fs.rm(path.join(os.tmpdir(), 'penumbra-update'), { recursive: true, force: true }, () => {}), 15000).unref() }
   async check () {
     if (['downloading', 'installing'].includes(this.state.status)) return this.state
     const r = await this.fetch(FEED, { cache: 'no-store', signal: AbortSignal.timeout(15000) }); if (r.status === 404) return this.state
@@ -27,8 +29,11 @@ class Updater {
       try { while (true) { const { done, value } = await rd.read(); if (done) break; last = Date.now(); h.update(value); got += value.length; if (!w.write(value)) await Promise.race([new Promise(ok => w.once('drain', ok)), fail]); if (last - shown > 250) { shown = last; this.set({ got }) } } } finally { clearInterval(stall) }
       await Promise.race([new Promise(ok => w.end(ok)), fail])
       if (h.digest('hex') !== f.sha256) throw new Error('The download was damaged')
-      this.set({ status: 'installing', got }); spawn(out, ['/S', '/RUN'], { detached: true, stdio: 'ignore' }).unref(); return true
-    } catch (e) { this.log('update', e.message); fs.rmSync(dir, { recursive: true, force: true }); this.set({ status: 'available', error: /damaged/.test(e.message) ? 'The download was damaged. Try again.' : 'The download stopped. Check your connection and try again.' }); return false }
+      this.set({ status: 'installing', got }); const run = spawn(out, ['/RUN'], { detached: true, stdio: 'ignore' }); let gone = null; run.once('error', e => { gone = e }); run.once('exit', c => { gone = gone || new Error('setup ended ' + c) }); run.unref()
+      // The setup window shows the progress. Penumbra stays until that window is there, so the screen is never empty.
+      const seen = path.join(dir, 'window'); for (let i = 0; i < 200 && !fs.existsSync(seen); i++) { if (gone) throw gone; await new Promise(ok => setTimeout(ok, 100)) }
+      return true
+    } catch (e) { this.log('update', e.message); fs.rmSync(dir, { recursive: true, force: true }); this.set({ status: 'available', error: /damaged/.test(e.message) ? 'The download was damaged. Try again.' : this.state.status === 'installing' ? 'The update could not start. Try again.' : 'The download stopped. Check your connection and try again.' }); return false }
   }
 }
 module.exports = { Updater, newer }

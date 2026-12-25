@@ -501,7 +501,7 @@ const API = {
   external: u => { if (/^https:\/\//.test(u)) shell.openExternal(u) }, defaultApps: () => shell.openExternal('ms-settings:defaultapps?registeredAppUser=Penumbra'), clipboard: () => clipboard.readText(),
   audioDevices: () => mpv.get('audio-device-list'), info: async () => { const g = async k => mpv.get(k).catch(() => null); const [f, vc, ac, vb, ab, drop, dd, vp, tp, ap, op, hw, avs, fmt, ofps, sz, vo] = await Promise.all(['container-fps', 'video-codec', 'audio-codec-name', 'video-bitrate', 'audio-bitrate', 'frame-drop-count', 'decoder-frame-drop-count', 'video-params', 'video-target-params', 'audio-params', 'audio-out-params', 'hwdec-current', 'avsync', 'file-format', 'estimated-display-fps', 'file-size', 'current-vo'].map(g)); return { fps: f, vcodec: vc, acodec: ac, vbit: vb, abit: ab, drop, ddrop: dd, vp, tp, ap, op, hw, avs, fmt, ofps, size: sz, vo, path: cur.disk || cur.path, crop: crop.rect, varied: crop.varied, dynamic: crop.dynamic, display, applied: pic.build(S, ctx(), SHADERS).info } },
   castFind: () => discover(d => { tvs.set(d.id, d); push('tv', { id: d.id, name: d.name, model: [d.maker, d.model].filter(Boolean).join(' ') }) }), castKnown: () => [...tvs.values()].map(d => ({ id: d.id, name: d.name, model: [d.maker, d.model].filter(Boolean).join(' ') })), castStart, castPause: on => cast.pause(on), castSeek: t => cast.seek(t), castVolume: v => cast.volume(v), castStop: () => { cast.next = false; return cast.state ? cast.stop() : push('cast', null) },
-  updateCheck: () => updater.check(), updateInstall: async () => { if (await updater.install()) setTimeout(shutdown, 700) },
+  updateCheck: () => updater.check(), updateInstall: async () => { if (await updater.install()) setTimeout(shutdown, 300) },
   unpark: () => unpark(), deleteFile: async p => { await shell.trashItem(p) }, hideEmpty: v => store.set('explorer.hideEmpty', v),
   logs: () => { const f = path.join(DATA, 'report.txt'); fs.writeFileSync(f, [`Penumbra ${app.getVersion()}  ${os.version()}  ${JSON.stringify(display)}`, ...logs, '--- engine ---', ...(mpv.log || [])].join('\n')); shell.showItemInFolder(f) }
 }
@@ -516,6 +516,7 @@ app.on('window-all-closed', () => app.quit())
 app.whenReady().then(async () => {
   protocol.handle('thumb', r => { const f = path.basename(decodeURIComponent(new URL(r.url).pathname)); return /^[0-9a-f]{40}(\.pq)?\.jpg$/.test(f) ? enet.fetch(pathToFileURL(path.join(THUMBS, f)).toString()) : new Response('', { status: 404 }) })
   createWindows(); startEngine(); readDisplay(); watchUpdates()
+  if (process.argv.includes('--updated')) { toast(`Penumbra is updated to ${app.getVersion()}`); updater.tidy() }
   const f = fromArgs(process.argv); if (f.length) open(f.map(x => /^[a-z]{3,}:/i.test(x) ? x : path.resolve(x)))
   fsp.readdir(THUMBS).then(l => l.filter(x => /^(w-|seek-)/.test(x)).forEach(x => fsp.rm(path.join(THUMBS, x), { recursive: true, force: true }))).catch(() => {})
 })

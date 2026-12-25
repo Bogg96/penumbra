@@ -1,5 +1,9 @@
 # What is new
 
+## 1.2.1
+- Updating shows a small window with a progress bar until the new version is open. Before, Penumbra closed and nothing told you when it was ready.
+- Opening Penumbra during an update no longer gives an error.
+
 ## 1.2.0
 - Discover: films, series and anime worth watching, with ratings and descriptions. Tick what you have seen, and "For you" follows your taste.
 - Watched: a list of everything you have seen. What you finish in Penumbra is added by itself, and it never comes back in Discover.

@@ -49,6 +49,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   private lateinit var status: TextView
   private lateinit var subText: TextView
   private lateinit var nextBox: LinearLayout
+  private lateinit var hint: TextView
+  private var hintJob: Job? = null
   @Volatile private var pos = 0.0
   @Volatile private var dur = 0.0
   @Volatile private var fps = 0.0
@@ -86,11 +88,12 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
       addView(row(context) { addView(time); addView(bar, lp(0, dp(6), 1f, l = dp(16), r = dp(16))); addView(remain) }); addView(buttons, lp(FILL, WRAP, t = dp(16)))
     }
     side = ScrollView(this).apply { setBackgroundColor(0xF411141A.toInt()); isVerticalScrollBarEnabled = false; visibility = View.GONE; setPadding(dp(16), dp(26), dp(16), dp(20)); clipToPadding = false }
+    hint = text("", 15.5f, Color.WHITE).apply { setPadding(dp(16), dp(10), dp(16), dp(10)); background = Ui.round(0xE811141A.toInt(), dp(8).toFloat()); visibility = View.GONE }
     nextBox = col(this) { visibility = View.GONE; background = Ui.round(0xF011141A.toInt(), dp(10).toFloat()); setPadding(dp(20), dp(16), dp(20), dp(16)) }
     setContentView(FrameLayout(this).apply {
       setBackgroundColor(Color.BLACK); addView(video, FrameLayout.LayoutParams(FILL, FILL))
       addView(subText, FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM).apply { setMargins(dp(90), 0, dp(90), dp(38)) })
-      addView(header, FrameLayout.LayoutParams(FILL, WRAP, Gravity.TOP)); addView(ctl, FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM)); addView(status, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+      addView(header, FrameLayout.LayoutParams(FILL, WRAP, Gravity.TOP)); addView(ctl, FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM)); addView(status, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER)); addView(hint, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(34) })
       addView(nextBox, FrameLayout.LayoutParams(dp(380), WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(48), dp(60)) }); addView(side, FrameLayout.LayoutParams(dp(430), FILL, Gravity.END))
     })
     if (Build.VERSION.SDK_INT >= 30) window.insetsController?.hide(WindowInsets.Type.systemBars())
@@ -187,12 +190,13 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   }
   private fun play(f: suspend () -> PlayItem) { App.scope.launch {
     save(ended); nextBox.visibility = View.GONE
-    try { item = f(); Now.item = item; if (tvOutput) { tvOutput = false; subText.text = ""; set("hwdec", decoder()); set("vo", "gpu-next") }; say("Opening"); drawTitle(); load(); show() } catch (e: Exception) { toast(e.message ?: "It did not start"); finish() }
+    try { item = f(); Now.item = item; if (tvOutput) { tvOutput = false; subText.text = ""; set("hwdec", decoder()); set("vo", "gpu-next") }; say("Opening"); drawTitle(); load(); show() } catch (e: Exception) { (this@PlayerActivity as android.content.Context).toast(e.message ?: "It did not start"); finish() }
   } }
   private fun save(done: Boolean = false) {
     if (!loaded || dur < 90 || pos <= 0) return; val seen = done || pos / dur > .95
     History.put(Watched(item.key, item.title, item.sub, if (seen) 0.0 else pos, dur, System.currentTimeMillis(), seen, item.torrent?.source)); saved = System.currentTimeMillis()
   }
+  private fun toast(s: String) { hint.text = s; hint.visibility = View.VISIBLE; hintJob?.cancel(); hintJob = App.scope.launch { delay(3500); hint.visibility = View.GONE } }
   private fun say(s: String) { status.text = s; status.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE }
   private suspend fun tick() {
     if (mpv == null) return; if (System.currentTimeMillis() - saved > 10000 && !paused && !ended) save()
@@ -291,7 +295,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
       c.addView(r, lp(FILL, WRAP, b = dp(2)))
     }
     side.removeAllViews(); side.addView(c); val rows = (0 until c.childCount).map { c.getChildAt(it) }.filterIsInstance<RowView>()
-    val f = (if (first || label == null) null else rows.firstOrNull { (it.tag as Item).title == label }) ?: at?.let { c.getChildAt(minOf(it, c.childCount - 1)) as? RowView } ?: rows.firstOrNull()
+    val f = (if (first || label == null) null else rows.firstOrNull { (it.tag as Item).title == label }) ?: at?.let { c.getChildAt(minOf(it, c.childCount - 1)) as? RowView } ?: rows.firstOrNull { !(it.tag as Item).idle } ?: rows.firstOrNull()
     side.scrollTo(0, if (first) 0 else y); f?.requestFocus()
   }
   private fun adjust(k: String, title: String, sub: String, lo: Double, hi: Double, by: Double, show: (Double) -> String, apply: () -> Unit) = Item(title, sub, value = "‹  ${show(Settings.d(k))}  ›", step = { d -> val v = (Math.round((Settings.d(k) + d * by) / by) * by).coerceIn(lo, hi); Settings[k] = if (by >= 1) v.toInt() else Math.round(v * 1000) / 1000.0; apply() }) { }

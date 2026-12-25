@@ -26,6 +26,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
 import java.security.cert.X509Certificate
@@ -71,6 +73,16 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   private var seekJob: Job? = null
   private var seekTo: Double? = null
   private var siblings: List<File> = emptyList()
+  private var isAnime = false
+  private var picked = false
+  private var episode = false
+  private var marks = listOf<Mark>()
+  private var skipped = HashSet<String>()
+  private var last = -1.0
+  private var here: Mark? = null
+  private var undo: Pair<Mark, Long>? = null
+  private var began = 0L
+  private lateinit var skipBox: LinearLayout
 
   // ---------- setting up ----------
   override fun onCreate(b: Bundle?) {
@@ -88,12 +100,14 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
       addView(row(context) { addView(time); addView(bar, lp(0, dp(6), 1f, l = dp(16), r = dp(16))); addView(remain) }); addView(buttons, lp(FILL, WRAP, t = dp(16)))
     }
     side = ScrollView(this).apply { setBackgroundColor(0xF411141A.toInt()); isVerticalScrollBarEnabled = false; visibility = View.GONE; setPadding(dp(16), dp(26), dp(16), dp(20)); clipToPadding = false }
+    skipBox = row(this) { visibility = View.GONE }
     hint = text("", 15.5f, Color.WHITE).apply { setPadding(dp(16), dp(10), dp(16), dp(10)); background = Ui.round(0xE811141A.toInt(), dp(8).toFloat()); visibility = View.GONE }
     nextBox = col(this) { visibility = View.GONE; background = Ui.round(0xF011141A.toInt(), dp(10).toFloat()); setPadding(dp(20), dp(16), dp(20), dp(16)) }
     setContentView(FrameLayout(this).apply {
       setBackgroundColor(Color.BLACK); addView(video, FrameLayout.LayoutParams(FILL, FILL))
       addView(subText, FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM).apply { setMargins(dp(90), 0, dp(90), dp(38)) })
       addView(header, FrameLayout.LayoutParams(FILL, WRAP, Gravity.TOP)); addView(ctl, FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM)); addView(status, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER)); addView(hint, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(34) })
+      addView(skipBox, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(48), dp(56)) })
       addView(nextBox, FrameLayout.LayoutParams(dp(380), WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(48), dp(60)) }); addView(side, FrameLayout.LayoutParams(dp(430), FILL, Gravity.END))
     })
     if (Build.VERSION.SDK_INT >= 30) window.insetsController?.hide(WindowInsets.Type.systemBars())
@@ -140,7 +154,9 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, x: Int) { set("android-surface-size", "${w}x$x") }
   override fun surfaceDestroyed(h: SurfaceHolder) { val done = java.util.concurrent.CountDownLatch(1); tell { it.setPropertyString("vo", "null"); it.setOptionString("force-window", "no"); it.detachSurface(); done.countDown() }; if (mpv != null) done.await(700, java.util.concurrent.TimeUnit.MILLISECONDS) }
   private fun load() {
-    if (mpv == null) return; loaded = true; ended = false; gamma = ""; found = null; pos = 0.0; dur = 0.0
+    if (mpv == null) return; loaded = true; ended = false; gamma = ""; found = null; pos = 0.0; dur = 0.0; isAnime = false; episode = false; marks = emptyList(); skipped = HashSet(); last = -1.0; here = null; undo = null; skipBox.visibility = View.GONE; began = System.currentTimeMillis()
+    // The engine keeps a chosen track number for the next video, where it can be another language.
+    if (picked) { picked = false; set("aid", "auto"); set("sid", "auto") }
     val w = History.get(item.key); val at = if (Settings.b("resume") && w != null && !w.seen && w.pos > 20) w.pos - 2 else 0.0
     val url = item.url; tell { it.setOptionString("start", if (at > 0) String.format(Locale.ROOT, "%.2f", at) else "none"); it.command(arrayOf("loadfile", url)); it.setPropertyBoolean("pause", false) }
     siblings = if (item.key.startsWith("/")) File(item.key).parentFile?.let { Files.list(it).second } ?: emptyList() else emptyList()
@@ -173,7 +189,42 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     "sid", "aid" -> if (openPanel in listOf("subs", "sound")) drawPanel()
   } } }
 
-  private fun onLoaded() { tell { it.setOptionString("start", "none") }; drawTitle(); drawButtons(); if (Settings.b("subAuto")) autoSubs() }
+  private fun onLoaded() { tell { it.setOptionString("start", "none") }; drawTitle(); drawButtons(); recognise(); if (Settings.b("subAuto")) autoSubs() }
+  // ---------- series and anime ----------
+  private fun recognise() { val me = item; tell { m ->
+    val n = m.getPropertyInt("track-list/count") ?: 0; val t = JSONArray(); for (i in 0 until n) { val g = { k: String -> m.getPropertyString("track-list/$i/$k") ?: "" }; t.put(JSONObject().put("type", g("type")).put("id", g("id").toIntOrNull() ?: 0).put("lang", g("lang")).put("title", g("title")).put("codec", g("codec")).put("external", g("external") == "yes").put("selected", g("selected") == "yes").put("default", g("default") == "yes").put("forced", g("forced") == "yes").also { x -> m.getPropertyString("track-list/$i/metadata/by-key/NUMBER_OF_FRAMES")?.toIntOrNull()?.let { l -> x.put("lines", l) } }) }
+    val c = m.getPropertyInt("chapter-list/count") ?: 0; val h = JSONArray(); for (i in 0 until c) h.put(JSONObject().put("time", m.getPropertyString("chapter-list/$i/time")?.toDoubleOrNull() ?: 0.0).put("title", m.getPropertyString("chapter-list/$i/title") ?: "")); val d = m.getPropertyDouble("duration") ?: 0.0
+    App.ui { App.scope.launch { if (item === me) understand(me, t, h, d) } }
+  } }
+  private suspend fun understand(me: PlayItem, t: JSONArray, h: JSONArray, d: Double) {
+    val r = try { Core.look(JSONObject().put("file", me.name).put("folder", if (me.key.startsWith("/")) File(me.key).parent ?: "" else me.folder ?: "").put("tracks", t).put("chapters", h).put("duration", d).put("known", Settings.show(me.title) ?: JSONObject.NULL).put("sound", Settings.s("animeSound")).put("langs", JSONArray(Settings.langs())).put("files", JSONArray(siblings.map { it.name }))) } catch (e: Exception) { Log.w(TAG, "look", e); return }
+    if (item !== me || mpv == null) return; isAnime = r.getBoolean("anime"); episode = r.getBoolean("episode"); if (Settings.look(if (isAnime && Settings.b("animeAuto")) "anime" else "film")) { applyPicture(); drawButtons(); if (openPanel == "picture") drawPanel() }
+    val a = r.getInt("aid"); val s = r.getInt("sid"); if (a > 0) { picked = true; set("aid", "$a") }; if (s > 0) { picked = true; set("sid", "$s") }; Log.i(TAG, "anime: $isAnime, sound $a, subtitle $s")
+    val m = r.getJSONArray("marks"); marks = if (Settings.s("skip") == "off") emptyList() else List(m.length()) { m.getJSONObject(it).let { x -> Mark(x.getString("kind"), x.getDouble("a"), x.getDouble("b"), true) } }
+    val near = r.getJSONArray("near").let { l -> List(l.length()) { i -> l.getString(i) } }.mapNotNull { n -> siblings.firstOrNull { it.name == n } }; if (Settings.s("skip") == "off" || near.isEmpty() || d < 300 || d > 5400 || marks.any { it.kind == "opening" }) return
+    val lang = (0 until t.length()).map { t.getJSONObject(it) }.firstOrNull { it.getString("type") == "audio" && if (a > 0) it.getInt("id") == a else it.getBoolean("selected") }?.getString("lang") ?: ""; val named = marks
+    // After the first seconds, so that the film itself starts without company.
+    Thread { Thread.sleep(3000); try { Skips.find(applicationContext, File(me.key), d, lang, near, { item === me && mpv != null }) { l -> App.ui { if (item === me) marks = named + l.filter { x -> named.none { it.kind == x.kind } } } } } catch (e: Exception) { Log.w(TAG, "openings", e) } }.apply { priority = Thread.MIN_PRIORITY }.start()
+  }
+  private fun skip(m: Mark) { skipped += m.kind; val n = next(); if (m.kind == "ending" && dur - m.b < 12 && n != null) { ended = true; play(n.first) } else jump(minOf(m.b, dur - 1)); here = null; drawSkip() }
+  private fun jump(t: Double) { pos = t; last = t; tell { it.command(arrayOf("seek", String.format(Locale.ROOT, "%.2f", t), "absolute")) } }
+  private fun checkSkip() {
+    val t = pos; val p = last; last = t; if (dur <= 0 || paused || ended) return; val now = marks.firstOrNull { t >= it.a - .1 && t < it.b - 3 && !(dur - it.b < 1 && !Settings.b("autoNext")) }
+    if (Settings.s("skip") == "auto" && episode && now != null && now.kind in listOf("opening", "ending") && now.kind !in skipped) {
+      // Only when the film runs into it by itself. Whoever goes back to an opening wants to see it.
+      val ran = if (p < 0) t < 5 else p <= now.a + .6 && t - p < 2.5; val late = !now.named && t - now.a < 40 && System.currentTimeMillis() - began < 90000
+      if (ran || late) { skip(now); undo = now to System.currentTimeMillis() + 8000; drawSkip(); return }; skipped += now.kind
+    }
+    if (undo?.let { System.currentTimeMillis() > it.second } == true) undo = null; val was = here; here = now; if (was?.kind != now?.kind && ctl.visibility == View.VISIBLE) drawButtons(); drawSkip()
+  }
+  /** The button in the corner. The OK key presses it while the other buttons are hidden. */
+  private fun skipAction(): Pair<String, () -> Unit>? { val u = undo?.first; if (u != null) return "Watch the ${u.kind}" to { undo = null; jump(u.a); drawSkip() }; val h = here ?: return null; return if (pos - h.a < 15) "Skip ${h.kind}" to { skip(h) } else null }
+  private fun drawSkip() {
+    val x = if (openPanel.isEmpty() && ctl.visibility != View.VISIBLE && nextBox.visibility != View.VISIBLE) skipAction() else null; if (x == null) { skipBox.visibility = View.GONE; return }
+    if (skipBox.visibility != View.VISIBLE) Log.i(TAG, "skip: offered ${x.first} at ${pos.toInt()} s")
+    if (skipBox.tag != x.first) { skipBox.tag = x.first; skipBox.removeAllViews(); skipBox.addView(pill(x.first) { skipAction()?.second?.invoke() }.apply { isFocusable = false; background = Ui.round(Ui.FLARE, dp(6).toFloat()); (getChildAt(0) as TextView).setTextColor(Ui.INK) }) }; skipBox.visibility = View.VISIBLE
+  }
+
   private fun onEnd() {
     if (ended || !loaded || dur <= 0) return; ended = true; save(true)
     val n = next(); if (n == null || !Settings.b("autoNext")) { finish(); return }
@@ -207,7 +258,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   private fun toast(s: String) { hint.text = s; hint.visibility = View.VISIBLE; hintJob?.cancel(); hintJob = App.scope.launch { delay(3500); hint.visibility = View.GONE } }
   private fun say(s: String) { status.text = s; status.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE }
   private suspend fun tick() {
-    if (mpv == null) return; if (System.currentTimeMillis() - saved > 10000 && !paused && !ended) save()
+    if (mpv == null) return; checkSkip(); if (System.currentTimeMillis() - saved > 10000 && !paused && !ended) save()
     val s = if (item.torrent != null && (ctl.visibility == View.VISIBLE || status.visibility == View.VISIBLE)) withContext(Dispatchers.IO) { App.torrents.state() } else null; val line = s?.let { "${bytes(it.speed.toLong())}/s from ${it.peers} people" }
     if (ctl.visibility == View.VISIBLE && seekTo == null) { time.text = hms(pos); remain.text = if (dur > 0) "−" + hms(dur - pos) else ""; bar.part = if (dur > 0) (pos / dur).toFloat() else 0f; if (line != null) info.text = listOf(item.sub, line).filter { it.isNotEmpty() }.joinToString("  ") }
     if (line != null && status.visibility == View.VISIBLE && pos == 0.0) say("Opening, $line")
@@ -275,15 +326,21 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     fun add(tag: String, s: String, i: Int, on: Boolean = false, f: () -> Unit) { val p = pill(s, i, on) { f(); later() }; p.tag = tag; if (s.isEmpty()) p.contentDescription = tag; buttons.addView(p, lp(WRAP, WRAP, r = dp(10))) }
     add("Play or pause", "", if (paused) R.drawable.i_play else R.drawable.i_pause) { toggle() }
     if (next(-1) != null) add("Previous", "", R.drawable.i_prev) { next(-1)?.let { play(it.first) } }; if (next() != null) add("Next", "", R.drawable.i_next) { next()?.let { play(it.first) } }
+    here?.let { h -> add("skip", "Skip ${h.kind}", R.drawable.i_next, true) { skip(h); hide() } }
     add("subs", "Subtitles", R.drawable.i_subs) { panel("subs") }; add("sound", "Sound", R.drawable.i_audio) { panel("sound") }; add("picture", "Picture", R.drawable.i_picture) { panel("picture") }
     if (!tvOutput) add("anime", if (Settings.s("anime") == "off") "Anime4K off" else "Anime4K on", R.drawable.i_wand, Settings.s("anime") != "off") { anime() }
     if (had != null) buttons.findViewWithTag<View>(had)?.requestFocus()
   }
-  private fun anime() { val c = Settings.s("anime"); if (c != "off") { animeMode = c; Settings["anime"] = "off" } else Settings["anime"] = animeMode; applyPicture(); drawButtons() }
+  private fun anime() {
+    // With separate looks, switching Anime4K on or off says whether this series is anime, and Penumbra remembers that.
+    val look = Settings.s("look") == "anime"; val on = Settings.s("anime") != "off"
+    if (Settings.b("animeAuto") && !(look && !on)) { val yes = !look && !on; isAnime = yes; Settings.show(item.title, "anime", yes); if (!Settings.look(if (yes) "anime" else "film") && on) Settings["anime"] = "off"; if (yes && Settings.s("anime") == "off") Settings["anime"] = animeMode; applyPicture(); drawButtons(); toast(if (yes) "Anime look on for ${item.title}" else "Anime look off for ${item.title}"); return }
+    val c = Settings.s("anime"); if (c != "off") { animeMode = c; Settings["anime"] = "off" } else Settings["anime"] = animeMode; applyPicture(); drawButtons()
+  }
   private fun toggle() { if (!ended) pause(!paused) }
   /** Lifts subtitles above the buttons while those are visible. */
   private fun lift(up: Boolean) { val p = Settings.i("subPos"); set("sub-pos", (if (up) minOf(p, 76) else p).toString()); subText.translationY = -dp((100 - (if (up) minOf(p, 76) else p)) * 5).toFloat() }
-  private fun show() { lift(true); ctl.visibility = View.VISIBLE; header.visibility = View.VISIBLE; App.scope.launch { tick() }; if (openPanel.isEmpty() && buttons.focusedChild == null) buttons.getChildAt(0)?.requestFocus(); later() }
+  private fun show() { lift(true); ctl.visibility = View.VISIBLE; header.visibility = View.VISIBLE; skipBox.visibility = View.GONE; drawButtons(); App.scope.launch { tick() }; if (openPanel.isEmpty() && buttons.focusedChild == null) buttons.getChildAt(0)?.requestFocus(); later() }
   private fun hide() { if (openPanel.isNotEmpty()) return; if (ctl.visibility == View.VISIBLE) lift(false); ctl.visibility = View.GONE; header.visibility = View.GONE }
   private fun later() { hideJob?.cancel(); hideJob = App.scope.launch { delay(5000); if (!paused && openPanel.isEmpty() && status.visibility != View.VISIBLE) hide() } }
   private fun seek(dir: Int, repeat: Int) {
@@ -320,7 +377,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     fun rest(x: Item) { l += if (tvOutput) Item(x.title, "", x.icon, x.value, x.on, idle = true) { } else x }
     val modes = listOf("off" to "Off", "fast" to "Fast", "good" to "Good", "best" to "Best"); val m = modes.indexOfFirst { it.first == Settings.s("anime") }.coerceAtLeast(0)
     l += Item("Sharpening", head = true)
-    rest(Item("Anime4K", "Sharpens anime. Good and Best need a strong box, such as an Nvidia Shield. Go down a step if the picture stutters.", value = "‹  ${modes[m].second}  ›", step = { d -> Settings["anime"] = modes[(m + d).coerceIn(0, 3)].first; applyPicture(); drawButtons() }) { })
+    rest(Item("Anime4K", "Sharpens anime. Good and Best need a strong box, such as an Nvidia Shield. Go down a step if the picture stutters.", value = "‹  ${modes[m].second}  ›", step = { d -> val to = modes[(m + d).coerceIn(0, 3)].first; if (to != "off" && Settings.b("animeAuto") && Settings.s("look") == "film") { Settings.show(item.title, "anime", true); Settings.look("anime"); isAnime = true }; Settings["anime"] = to; applyPicture(); drawButtons() }) { })
+    if (Settings.b("animeAuto") && !tvOutput) l += Item(if (Settings.s("look") == "anime") "These settings are for anime" else "These settings are for films and series", head = true)
     rest(adjust("sharpness", "Sharpness", "Works on every video.", 0.0, 2.0, .1, ::pct, p)); l += Item("Colour", head = true)
     rest(adjust("vibrance", "Vibrancy", "Lifts dull colours and leaves strong ones alone.", 0.0, 2.0, .1, ::pct, p)); rest(adjust("saturation", "Saturation", "", -100.0, 100.0, 5.0, ::signed, p)); rest(adjust("contrast", "Contrast", "", -50.0, 50.0, 2.0, ::signed, p)); rest(adjust("brightness", "Brightness", "", -50.0, 50.0, 2.0, ::signed, p)); rest(adjust("gamma", "Midtones", "", -50.0, 50.0, 2.0, ::signed, p))
     rest(adjust("black", "Deeper blacks", "", 0.0, .06, .005, { if (it <= 0) "Off" else "${Math.round(it / .06 * 100)}%" }, p)); rest(flip("fill", "Fill the screen", "Trims the edges so wide films have no black bars.", p))
@@ -329,7 +387,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   }
   private fun soundItems(): List<Item> {
     val l = ArrayList<Item>()
-    for (t in tracks("audio")) l += Item(langName(t.lang), listOf(t.title, t.codec.uppercase(), if (t.channels.isEmpty()) "" else t.channels + " channels").filter { it.isNotEmpty() }.joinToString("  "), value = if (t.selected) "On" else null) { set("aid", t.id.toString()); redraw() }
+    for (t in tracks("audio")) l += Item(langName(t.lang), listOf(t.title, t.codec.uppercase(), if (t.channels.isEmpty()) "" else t.channels + " channels").filter { it.isNotEmpty() }.joinToString("  "), value = if (t.selected) "On" else null) { if (isAnime) Settings.show(item.title, "sound", two(t.lang)); set("aid", t.id.toString()); redraw() }
     val d = mpv?.getPropertyDouble("audio-delay") ?: 0.0; l += Item("Adjust", head = true)
     l += Item("Sound delay", "If lips and voices do not match.", value = "‹  ${Math.round(d * 1000)} ms  ›", step = { x -> mpv?.setPropertyDouble("audio-delay", Math.round((d + x * .05) * 100) / 100.0) }) { }
     l += flip("night", "Night mode", "Makes quiet voices louder and loud scenes softer.") { applySound() }
@@ -372,7 +430,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
       val sideways = k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT
       if (ctl.visibility != View.VISIBLE || (sideways && seekTo != null)) when (k) {
         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) seek(if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1, e.repeatCount); return true }
-        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (once) { toggle(); show() }; return true }
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (once) { if (skipBox.visibility == View.VISIBLE) skipAction()?.second?.invoke() else { toggle(); show() } }; return true }
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) show(); return true }
       }
       if (down) later()

@@ -1,5 +1,12 @@
 # What is new
 
+## 1.2.0
+- Skip opening and ending: a button appears when they start. Penumbra finds them by their name in the file, or by comparing the sound of the episodes in the folder. It can also skip them by itself (Settings, General).
+- Anime gets its own look: Penumbra recognises anime, turns Anime4K on for it, and keeps your film settings apart. If it is wrong about a series, press the Anime4K switch once and it remembers.
+- Anime starts with the Japanese sound and the full subtitles, not the ones that only translate signs and songs.
+- The Skip button is now visible in full screen, and the N key presses it.
+- A sound or subtitle track chosen for one video no longer carries over to the next one by its number.
+
 ## 1.1.1
 - Films from torrents start much sooner. On Windows, a big film could sit at "Starting" for 20 seconds or more even with a fast download.
 - People who share a film are found faster. This could take 40 seconds before.

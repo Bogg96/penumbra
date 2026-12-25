@@ -14,5 +14,8 @@ Owner: Bogg96. One repository, two programs: `windows/` (Electron + mpv.exe) and
 - Torrents on Windows: a file must be made sparse (`hdrctl sparse`) before its end is written, or NTFS fills everything before it with zeros (10 GB: 23 s) and nothing else is stored meanwhile. The end is needed first because the index of an mkv is there.
 - `windows/torrent-fast.mjs` changes WebTorrent from outside: TCP before uTP, first pieces first, slow blocks asked twice, known torrents kept in `%APPDATA%\Penumbra\torrents`. After updating WebTorrent, run "Try torrents on Windows" (`tools/torrent-test.mjs`); it fails above 20 s.
 - Android: libtorrent applies file priorities a moment later and then drops piece deadlines, so wait for them (`settle`) before `order`. The same engine runs on a PC with `org.libtorrent4j:libtorrent4j-linux`, which is quicker to test than the emulator.
+- `windows/anime.js` decides what is anime, which tracks fit and where openings are; the TV app runs the same file, except for the sound comparison, which `Skips.kt` repeats in Kotlin for speed. Change both. `node tools/anime-test.js` checks the decisions, `tools/anime-clips.sh` makes test episodes.
+- The engine keeps `aid` and `sid` for the next video, so they are set back to `auto` after an automatic choice.
+- Windows: in full screen the whole button layer is moved away while idle (`park`), so anything that must appear by itself has to call `unpark`.
 - Do not add piracy sites or their search (1337x, streaming sites). Magnet links that the user pastes are fine.
 - Interface text is plain English for non-technical people, without jargon.

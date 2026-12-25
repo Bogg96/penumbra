@@ -53,6 +53,8 @@ object Core {
     if (need.isNotEmpty()) { try { val r = call("labels", JSONArray(need)) as JSONArray; need.forEachIndexed { i, n -> val x = r.getJSONObject(i); val t = x.getJSONArray("tags"); cache[n] = Label(x.getString("title"), x.getString("sub"), List(t.length()) { j -> t.getString(j) }, if (x.isNull("season")) null else x.getInt("season"), if (x.isNull("episode")) null else x.getInt("episode")) } } catch (e: Exception) { android.util.Log.w(TAG, "names", e) } }
     return names.map { cache[it] ?: Label(it, "", emptyList(), null, null) }
   }
+  /** Is this anime, which tracks fit, and which parts are named as opening or ending. */
+  suspend fun look(o: JSONObject): JSONObject = call("look", o) as JSONObject
   suspend fun langs(): Map<String, String> { val o = call("langs") as JSONObject; return o.keys().asSequence().associateWith { o.getString(it) } }
   suspend fun search(file: String, folder: String?, langs: List<String>, fps: Double?, over: JSONObject? = null): Found {
     val o = JSONObject().put("langs", JSONArray(langs)).put("keys", JSONObject()).put("sources", JSONObject().put("yify", false)); if (folder != null) o.put("folder", folder); if (fps != null && fps > 0) o.put("fps", fps); if (over != null) o.put("override", over)

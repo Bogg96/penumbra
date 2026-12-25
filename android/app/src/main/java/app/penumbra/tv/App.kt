@@ -31,14 +31,27 @@ object Settings {
   private val DEF = mapOf<String, Any>(
     "hdr" to "tv", "sdrLook" to false, "anime" to "off", "vibrance" to 0.0, "sharpness" to 0.0, "saturation" to 0, "contrast" to 0, "brightness" to 0, "gamma" to 0, "black" to 0.0,
     "subLangs" to "ro,en", "subAuto" to true, "subSize" to 45, "subPos" to 100, "subColor" to "#DDDDDD", "subBox" to false,
-    "matchRate" to true, "hwdec" to true, "passthrough" to false, "night" to false, "fill" to false, "resume" to true, "autoNext" to true, "updates" to true, "keepTorrents" to false, "upload" to 500, "seek" to 10)
+    "matchRate" to true, "hwdec" to true, "passthrough" to false, "night" to false, "fill" to false, "resume" to true, "autoNext" to true, "updates" to true, "keepTorrents" to false, "upload" to 500, "seek" to 10,
+    // Anime has its own picture settings: `look` says which ones are in use, the other set waits in lookFilm or lookAnime. `shows` is what was corrected by hand.
+    "skip" to "button", "animeAuto" to true, "animeSound" to "ja", "look" to "film", "lookFilm" to "", "lookAnime" to "", "shows" to "{}")
   private lateinit var file: File; private var o = JSONObject()
   fun load(c: Context) { file = File(c.filesDir, "settings.json"); o = try { JSONObject(file.readText()) } catch (_: Exception) { JSONObject() } }
   operator fun set(k: String, v: Any) { o.put(k, v); write(file, o.toString()) }
+  fun all(m: Map<String, Any>) { for ((k, v) in m) o.put(k, v); write(file, o.toString()) }
   fun s(k: String): String = o.optString(k, DEF[k].toString())
   fun b(k: String): Boolean = o.optBoolean(k, DEF[k] as Boolean)
   fun i(k: String): Int = o.optInt(k, (DEF[k] as Number).toInt())
   fun d(k: String): Double = o.optDouble(k, (DEF[k] as Number).toDouble())
+  private val LOOK = listOf("anime", "vibrance", "sharpness", "saturation", "contrast", "brightness", "gamma", "black")
+  /** Puts the picture settings for "anime" or "film" in place. True when they changed. */
+  fun look(to: String): Boolean {
+    val from = s("look"); if (from == to) return false; val now = JSONObject(); for (k in LOOK) now.put(k, o.opt(k) ?: DEF[k]); val had = s(if (to == "anime") "lookAnime" else "lookFilm")
+    val next = if (had.isNotEmpty()) JSONObject(had) else JSONObject(now.toString()).also { val on = now.getString("anime") != "off"; it.put("anime", if (to == "anime") (if (on) now.getString("anime") else "fast") else "off") }
+    if (to == "anime" && s("lookFilm").isEmpty()) now.put("anime", "off")
+    all(mapOf((if (from == "anime") "lookAnime" else "lookFilm") to now.toString(), "look" to to) + LOOK.associateWith { next.opt(it) ?: DEF[it]!! }); return true
+  }
+  fun show(title: String): JSONObject? = try { JSONObject(s("shows")).optJSONObject(title.lowercase()) } catch (_: Exception) { null }
+  fun show(title: String, k: String, v: Any) { val a = try { JSONObject(s("shows")) } catch (_: Exception) { JSONObject() }; a.put(title.lowercase(), (a.optJSONObject(title.lowercase()) ?: JSONObject()).put(k, v)); set("shows", a.toString()) }
   fun langs() = s("subLangs").split(",").filter { it.isNotBlank() }
 }
 

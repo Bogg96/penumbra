@@ -1,6 +1,6 @@
 const { app, BaseWindow, BrowserWindow, ipcMain, dialog, shell, screen, utilityProcess, nativeTheme, powerSaveBlocker, Menu, protocol, net: enet, clipboard } = require('electron')
 const fs = require('fs'); const fsp = fs.promises; const path = require('path'); const os = require('os'); const crypto = require('crypto'); const { execFile, spawn } = require('child_process'); const { pathToFileURL } = require('url')
-const { Store, importMpv } = require('./settings'); const { Mpv } = require('./engine'); const pic = require('./picture'); const names = require('./names'); const subs = require('./subs'); const { Updater } = require('./updater'); const { Cast, discover } = require('./cast')
+const { Store, importMpv } = require('./settings'); const { Mpv } = require('./engine'); const pic = require('./picture'); const anime = require('./anime'); const names = require('./names'); const subs = require('./subs'); const { Updater } = require('./updater'); const { Cast, discover } = require('./cast')
 const WIN = process.platform === 'win32'
 const RES = app.isPackaged ? process.resourcesPath : __dirname
 const ENGINE = process.env.PENUMBRA_MPV || (WIN ? path.join(RES, 'engine', 'mpv.exe') : '/usr/bin/mpv')
@@ -107,6 +107,7 @@ function onProp (k, v) {
   if (k === 'video-params' && v && v.w) { applyPicture(); fill() }
   if (k === 'video-crop') fill()
   if (k === 'eof-reached' && v === true && cur.loaded) onEnd()
+  if (k === 'chapter-list' && cur.loaded) findMarks()
   if (k === 'time-pos' && v != null) tick(v)
   if (k === 'time-pos' || k === 'demuxer-cache-time') { const n = Date.now(); if (v != null && n - (onProp[k] || 0) < (k === 'time-pos' ? 180 : 700) && !V.pause) return; onProp[k] = n }
   push('prop', [k, v])
@@ -121,6 +122,7 @@ let lastSave = 0; let lastTick = 0
 function tick (t) {
   const now = Date.now(); if (now - lastTick > 900) { lastTick = now; const d = V.duration; if (win && !win.isDestroyed()) win.setProgressBar(d ? Math.min(1, t / d) : -1, { mode: V.pause ? 'paused' : 'normal' }) }
   if (cur.loaded && now - lastSave > 5000) savePos()
+  if (cur.loaded) autoSkip(t)
 }
 function savePos (done) {
   if (!cur.path || !cur.loaded || cur.kind === 'url') return; lastSave = Date.now(); const d = V.duration; const t = V['time-pos']; if (!d || t == null || d < 90) return
@@ -161,7 +163,8 @@ async function play (src, o = {}) {
   mpv.set('pause', false).catch(() => {})
   if (S.general.startFullscreen && !win.isFullScreen() && !mini) win.setFullScreen(true)
 }
-function flushLoaded () { cur.loaded = false; if (probe) { probe.quit(); probe = null } seekThumb.stop() }
+// The engine keeps a chosen track number for the next video, where it can be another language.
+function flushLoaded () { if (cur.loaded) { if (cur.anime || cur.pickedSound) mpv.set('aid', 'auto').catch(() => {}); mpv.set('sid', 'auto').catch(() => {}) } cur.loaded = false; cur.anime = cur.pickedSound = false; marks = []; skipped = new Set(); lastT = null; if (sw) { sw.kill(); sw = null } if (probe) { probe.quit(); probe = null } seekThumb.stop() }
 async function onLoaded () {
   tree('file loaded'); fitSoon('file loaded'); setTimeout(() => tree('after fit'), 2600).unref()
   cur.loaded = true; cur.stamp = Date.now(); cur.speech = null; const my = cur.stamp; const alive = () => cur.stamp === my && cur.loaded
@@ -169,6 +172,7 @@ async function onLoaded () {
   push('loaded', { title: cur.title, sub: cur.sub, tags: cur.tags, path: cur.path, kind: cur.kind, resumed: cur.resumed, disk: cur.disk })
   const tracks = await mpv.get('track-list').catch(() => []); const params = await mpv.get('video-params').catch(() => null); V['video-params'] = params || V['video-params']
   if (!alive()) return
+  recognise(tracks); findMarks()
   const hdr = pic.HDR_TRC.has(params?.gamma)
   if (WIN && S.picture.hdr && S.picture.autoWindowsHdr) { const d = await readDisplay(); if (alive() && hdr && d.supported && !d.on) { toast('Turning on Windows HDR for this film'); await windowsHdr(true, true) } else if (alive() && !hdr && hdrForced && d.on) await windowsHdr(false, true) }
   applyPicture(); if (params?.w && cur.kind !== 'url') startCrop(my)
@@ -178,7 +182,54 @@ async function onLoaded () {
 function nextIndex (d) { const i = queue.indexOf(cur.src); const j = i + d; return i >= 0 && queue[j] ? j : -1 }
 function step (d) { const j = nextIndex(d); if (j < 0) return toast(d > 0 ? 'This is the last video here' : 'This is the first video here'); play(queue[j], queue[j] === cur.src ? cur.opts : cur.kind === 'torrent' ? {} : {}) }
 function onEnd () { savePos(true); if (V['loop-file'] && V['loop-file'] !== 'no') return; if (cur.kind === 'file' && S.general.autoNext && nextIndex(1) >= 0) { push('next', { title: names.label(queue[nextIndex(1)]).title, sub: names.label(queue[nextIndex(1)]).sub, in: 6 }); clearTimeout(play.t); play.t = setTimeout(() => { if (V['eof-reached']) step(1) }, 6000) } else push('ended') }
-function stop () { savePos(); flushLoaded(); clearTimeout(play.t); cur.path = cur.src = null; mpv.cmd('stop').catch(() => {}); if (win.isFullScreen()) win.setFullScreen(false); win.setProgressBar(-1); win.setTitle('Penumbra'); if (hdrForced && S.picture.autoWindowsHdr) windowsHdr(false, true); if (S.torrent.stopAfter) tor('stopSeeds'); push('stopped') }
+function stop () { savePos(); flushLoaded(); clearTimeout(play.t); cur.path = cur.src = null; mpv.cmd('stop').catch(() => {}); if (win.isFullScreen()) win.setFullScreen(false); win.setProgressBar(-1); win.setTitle('Penumbra'); if (hdrForced && S.picture.autoWindowsHdr) windowsHdr(false, true); if (S.torrent.stopAfter) tor('stopSeeds'); setLook('film'); push('stopped') }
+
+// ---------- anime: its own look, the original sound ----------
+// The settings that differ. The panel always changes the ones in use; the other set waits in S.anime.
+const LOOK = ['enhance', 'vibrance', 'saturation', 'contrast', 'brightness', 'gamma', 'blackLevel', 'sharpness', 'denoise', 'deband']; const lookNow = () => Object.fromEntries(LOOK.map(k => [k, S.picture[k]])); const isA4K = k => /^anime/.test(k)
+const show = () => { S.anime.shows ||= {}; const k = String(cur.title || '').toLowerCase(); return S.anime.shows[k] ||= {} }
+function setLook (to) {
+  const A = S.anime; if (A.look === to) return; const now = lookNow(); let next = A[to]
+  if (!next) { next = { ...now, enhance: to === 'anime' ? isA4K(now.enhance) ? now.enhance : 'animeA' : isA4K(now.enhance) ? 'off' : now.enhance } }
+  if (to === 'anime' && !A.film && isA4K(now.enhance)) now.enhance = 'off' // Anime4K was on for everything; from now on it is for anime
+  A[A.look] = now; A.look = to; Object.assign(S.picture, next); store.save(); applyPicture(); push('look', { picture: S.picture, anime: A })
+}
+function animeSet (on) { // corrected by hand: remembered for every episode of this series
+  cur.anime = !!on; show().anime = !!on; store.save(); setLook(on ? 'anime' : 'film'); toast(on ? `Anime look on for ${cur.title}` : `Anime look off for ${cur.title}`)
+}
+const langOf = t => { if (t.lang && t.lang !== 'und') return LG(t.lang); const w = (t.title || '').toLowerCase(); return Object.keys(subs.LANGS).find(k => w.includes(subs.LANGS[k][0].toLowerCase())) || '' }
+function recognise (tracks) {
+  const known = (S.anime.shows || {})[String(cur.title || '').toLowerCase()]; const folder = cur.kind === 'file' ? path.dirname(cur.src) : cur.disk ? path.dirname(cur.disk) : ''
+  cur.anime = known && known.anime != null ? known.anime : anime.isAnime({ parsed: cur.parsed, folder, tracks, duration: V.duration || 0 }); if (S.anime.auto) setLook(cur.anime ? 'anime' : 'film')
+  for (const t of tracks) if (t.type !== 'video') t.two = langOf(t); const want = cur.anime && (known?.sound || S.anime.sound)
+  if (want) { const t = anime.chooseAudio(tracks, want); if (t && !t.selected) { cur.pickedSound = true; mpv.set('aid', t.id); for (const x of tracks) if (x.type === 'audio') x.selected = x === t } }
+  cur.alang = tracks.find(t => t.type === 'audio' && t.selected)?.lang || ''; log('anime', cur.anime, 'sound', want || '-')
+}
+
+// ---------- skipping openings and endings ----------
+let marks = []; let sw = null; let skipped = new Set(); let lastT = null
+const isEpisode = () => cur.parsed?.episode != null
+function findMarks () {
+  if (sw) { sw.kill(); sw = null } marks = []; if (S.general.skip === 'off' || !cur.loaded || !V.duration) return push('marks', marks)
+  marks = anime.chapterMarks(V['chapter-list'], V.duration); push('marks', marks)
+  const done = cur.kind === 'file' || (cur.kind === 'torrent' && torDone); if (!done || !isEpisode() || V.duration < 300 || V.duration > 5400 || marks.some(m => m.kind === 'opening')) return
+  const list = cur.kind === 'file' ? queue : []; const i = list.indexOf(cur.src); if (i < 0) return; const near = anime.neighbours(list, i, f => names.parse(f)); if (!near.length) return
+  const my = cur.stamp; const w = sw = utilityProcess.fork(path.join(__dirname, 'skip-worker.mjs'), [], { serviceName: 'Penumbra openings' })
+  w.on('message', m => { if (cur.stamp !== my || sw !== w) return; if (m.marks) { const byName = marks.filter(x => x.by === 'chapters'); marks = [...byName, ...m.marks.filter(x => !byName.some(y => y.kind === x.kind))]; push('marks', marks); log('marks', marks) } if (m.type !== 'marks') { sw = null; w.kill() } if (m.error) log('marks', m.error) })
+  w.postMessage({ exe: ENGINE, dir: path.join(DATA, 'sounds'), file: cur.src, duration: V.duration, lang: cur.alang || '', others: near.map(k => list[k]) })
+}
+// Past the end of the ending there is often nothing more than a logo.
+function skipMark (m) { skipped.add(m.kind); if (m.kind === 'ending' && V.duration - m.b < 12 && nextIndex(1) >= 0) { savePos(true); return step(1) } mpv.cmd('seek', Math.min(m.b, V.duration - 1), 'absolute+exact').catch(() => {}) }
+function autoSkip (t) {
+  const p = lastT; lastT = t; if (S.general.skip !== 'auto' || !isEpisode() || V.seeking) return
+  for (const m of marks) {
+    if (skipped.has(m.kind) || !/^(opening|ending)$/.test(m.kind) || t < m.a || t > m.b - 5) continue
+    // Only when the film runs into it by itself. Whoever goes back to an opening wants to see it.
+    const ran = p == null ? !cur.resumed : p <= m.a + 0.6 && t - p < 2.5; const late = m.by === 'sound' && t - m.a < 25 && !m.seen; if (!ran && !late) { m.seen = true; skipped.add(m.kind); continue }
+    if (m.kind === 'ending' && V.duration - m.b < 12 && !(S.general.autoNext && nextIndex(1) >= 0)) { skipped.add(m.kind); continue }
+    push('skipped', m); skipMark(m); return
+  }
+}
 
 // ---------- black bars ----------
 let probe = null; let cropT = null
@@ -232,10 +283,11 @@ function subBase () { const f = cur.kind === 'file' ? cur.src : cur.disk; if (f 
 async function pickSubs (tracks, alive) {
   const L = S.subs.langs; const st = tracks.filter(t => t.type === 'sub'); const quality = t => (t.external ? 1 : 0) - (t.forced ? 6 : 0) - (/sdh|hearing|\bcc\b/i.test(t.title || '') ? 2 : 0) - (/sign|song|comment/i.test(t.title || '') ? 5 : 0)
   if (!L.length) { mpv.set('sid', 'no'); return }
+  const sound = tracks.find(t => t.type === 'audio' && t.selected)?.two; for (const t of st) t.two ||= langOf(t)
   // A subtitle beside the film often has no language in its name; read it to find out.
   for (const t of st) if (t.external && !t.lang && t['external-filename']) { try { t.lang = guessLang(subs.decode(fs.readFileSync(t['external-filename']), 'ro')) } catch {} }
   const cached = L.map(l => ['.srt', '.ass', '.vtt'].map(e => path.join(DATA, 'subs', cur.name.replace(/[<>:"/\\|?*]+/g, '_').replace(/\.[^.]+$/, '') + '.' + l + e)).find(f => fs.existsSync(f)))
-  for (let i = 0; i < L.length; i++) { const c = st.filter(t => LG(t.lang) === LG(L[i]) && !t.forced).sort((a, b) => quality(b) - quality(a))[0]; if (c) { mpv.set('sid', c.id); if (i === 0 || !S.subs.autoDownload) return; cur.have = i; break } if (cached[i]) { await addSub(cached[i], { select: true, lang: L[i], quiet: true }); return } }
+  for (let i = 0; i < L.length; i++) { const c = cur.anime ? anime.chooseSub(st, LG(L[i]), sound) : st.filter(t => LG(t.lang) === LG(L[i]) && !t.forced).sort((a, b) => quality(b) - quality(a))[0]; if (c) { mpv.set('sid', c.id); if (i === 0 || !S.subs.autoDownload) return; cur.have = i; break } if (cached[i]) { await addSub(cached[i], { select: true, lang: L[i], quiet: true }); return } }
   if (!S.subs.autoDownload || cur.kind === 'url' || cur.nosubs || (V.duration || 0) < 600 || (cur.kind === 'file' && !cur.parsed.year && cur.parsed.episode == null)) return
   const vol = await findSubs().catch(e => { log('subs', e.message); return null }); if (!alive() || !vol || !vol.confident) return
   const max = cur.have ?? L.length
@@ -387,8 +439,9 @@ function watchUpdates () { if (!WIN && !process.env.PENUMBRA_FEED) return; const
 // ---------- requests from the interface ----------
 const API = {
   boot: () => ({ settings: S, places: places(), recent: recent(), langs: Object.fromEntries(Object.entries(subs.LANGS).map(([k, v]) => [k, v[0]])), win: WIN, version: app.getVersion(), update: updater.state, cast: cast.state, display, cur: cur.path ? { title: cur.title, sub: cur.sub, tags: cur.tags, path: cur.path, kind: cur.kind, loaded: cur.loaded } : null, props: V, fullscreen: win.isFullScreen(), queue, torDir: torDir(), sources: Object.fromEntries(Object.entries(subs.SOURCES).map(([k, v]) => [k, { name: v.name, key: !!v.key }])), importedFrom: S.importedFrom }),
-  cmd: (...a) => mpv.cmd(...a), prop: (k, v) => mpv.set(k, v),
-  set: (p, v) => { store.set(p, v); const [a, b] = p.split('.'); if (a === 'picture' || a === 'decode' || p === 'frame.deinterlace' || p === 'frame.smooth') { if (b === 'rtxHdr' || b === 'enhance') noRtx = false; applyPicture() } if (a === 'subs') applySubs(); if (a === 'audio') applyAudio(); if (p === 'frame.crop' && cur.loaded) { crop = { rect: null, dynamic: false, varied: false }; applyPicture(); setCrop(''); startCrop(cur.stamp) } if (p === 'frame.fillWide') { applied.panscan = null; fill() } if (p === 'general.onTop' && !mini) win.setAlwaysOnTop(!!v); if (p === 'torrent.upKBps' && tw) tor('limit', { up: v }) },
+  cmd: (...a) => mpv.cmd(...a), prop: (k, v) => { if (k === 'aid' && cur.anime) { const t = (V['track-list'] || []).find(x => x.type === 'audio' && x.id === v); if (t) { show().sound = anime.isJa(t) ? 'ja' : LG(t.lang); store.save() } } return mpv.set(k, v) },
+  animeSet, skipMark: i => { if (marks[i]) skipMark(marks[i]) },
+  set: (p, v) => { store.set(p, v); const [a, b] = p.split('.'); if (p === 'anime.auto') setLook(v && cur.anime ? 'anime' : 'film'); if (p === 'general.skip') findMarks(); if (a === 'picture' || a === 'decode' || p === 'frame.deinterlace' || p === 'frame.smooth') { if (b === 'rtxHdr' || b === 'enhance') noRtx = false; applyPicture() } if (a === 'subs') applySubs(); if (a === 'audio') applyAudio(); if (p === 'frame.crop' && cur.loaded) { crop = { rect: null, dynamic: false, varied: false }; applyPicture(); setCrop(''); startCrop(cur.stamp) } if (p === 'frame.fillWide') { applied.panscan = null; fill() } if (p === 'general.onTop' && !mini) win.setAlwaysOnTop(!!v); if (p === 'torrent.upKBps' && tw) tor('limit', { up: v }) },
   setMany: (sec, o) => { Object.assign(S[sec], o); store.save(); if (sec === 'picture') { if ('rtxHdr' in o) noRtx = false; applyPicture() } }, cancelNext: () => clearTimeout(play.t),
   compare: on => { if (on) { const k = S.picture; const c = { ...S, picture: { ...k, vibrance: 0, saturation: 0, contrast: 0, brightness: 0, gamma: 0, blackLevel: 0, sharpness: 0, enhance: k.enhance === 'rtx' ? 'rtx' : 'off', denoise: false, contrastRecovery: 0, exposure: 1 } }; const { vf, hwdec, ...r } = pic.build(c, ctx(), SHADERS).props; setProps(r) } else applyPicture() },
   resetSection: s => { store.reset(s); applyPicture(); applySubs(); applyAudio(); return S },
@@ -396,7 +449,7 @@ const API = {
   open: (l, o) => open(l, o), openUrl: u => open(u.trim()), list, places, recent, thumb: thumbFor, seekThumb: t => seekThumb.at(t), queue: () => queue.map(p => ({ path: p, ...names.label(p), hist: histOf(p) })), jump: p => play(p), step, stop,
   replay: async h => { if (h.torrent && (!h.thumb || h.torrent.src)) { const i = await torrentAdd(h.torrent.src || h.torrent.hash); return torrentPlay(i.hash, h.torrent.i, i, h.torrent.src) } return open(h.path) },
   torrentWarm: () => tor('warm', { state: torState, up: S.torrent.upKBps }),
-  forget: k => { const t = store.h[k]?.torrent; if (t && !torList.some(x => x.hash === t.hash)) tor('forget', { hash: t.hash, state: torState }).catch(() => {}); delete store.h[k]; store.saveHistory(); return recent() }, clearHistory: () => { store.h = {}; if (!torList.length) fs.rmSync(torState, { recursive: true, force: true }); store.saveHistory() }, markSeen: (p, v) => { store.h[p] = { ...(store.h[p] || { path: p, title: names.label(p).title, sub: names.label(p).sub, dur: 0 }), seen: v, pos: 0, when: store.h[p]?.when || 0 }; store.saveHistory() },
+  forget: k => { const t = store.h[k]?.torrent; if (t && !torList.some(x => x.hash === t.hash)) tor('forget', { hash: t.hash, state: torState }).catch(() => {}); delete store.h[k]; store.saveHistory(); return recent() }, clearHistory: () => { store.h = {}; fs.rmSync(path.join(DATA, 'sounds'), { recursive: true, force: true }); if (!torList.length) fs.rmSync(torState, { recursive: true, force: true }); store.saveHistory() }, markSeen: (p, v) => { store.h[p] = { ...(store.h[p] || { path: p, title: names.label(p).title, sub: names.label(p).sub, dur: 0 }), seen: v, pos: 0, when: store.h[p]?.when || 0 }; store.saveHistory() },
   pickFiles: async () => { const r = await dialog.showOpenDialog(ui, { title: 'Open video', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Video', extensions: [...names.VIDEO, 'torrent'] }, { name: 'All files', extensions: ['*'] }] }); if (!r.canceled) open(r.filePaths) },
   pickSub: async () => { const r = await dialog.showOpenDialog(ui, { title: 'Open subtitle', defaultPath: cur.kind === 'file' ? path.dirname(cur.src) : undefined, properties: ['openFile'], filters: [{ name: 'Subtitles', extensions: ['srt', 'ass', 'ssa', 'sub', 'idx', 'vtt', 'sup', 'smi', 'txt'] }] }); if (!r.canceled) await addSub(r.filePaths[0], { select: true }) },
   pickFolder: async t => { const r = await dialog.showOpenDialog(ui, { title: t || 'Choose a folder', properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0] },

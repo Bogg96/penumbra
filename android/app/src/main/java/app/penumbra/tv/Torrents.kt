@@ -3,15 +3,19 @@ package app.penumbra.tv
 import android.util.Log
 import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.Entry
+import org.libtorrent4j.PeerInfo
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.Sha1Hash
+import org.libtorrent4j.TcpEndpoint
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.swig.ip_filter
 import org.libtorrent4j.swig.libtorrent
+import org.libtorrent4j.swig.peer_info_vector
 import org.libtorrent4j.swig.settings_pack
 import org.libtorrent4j.swig.torrent_handle
 import java.io.File
@@ -35,6 +39,8 @@ class Torrents(private val dir: File, private val memory: File, private val usb:
     s.setInteger(settings_pack.int_types.connection_speed.swigValue(), 80); s.setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 80); s.setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 7)
     // By default the first four pieces are picked at random, and people who do not answer uTP are tried on TCP only after 3 seconds.
     s.setInteger(settings_pack.int_types.initial_picker_threshold.swigValue(), 0); s.setInteger(settings_pack.int_types.utp_connect_timeout.swigValue(), 1000)
+    // Someone who keeps a block for 2 seconds without sending it is passed over. The default is 20.
+    s.setInteger(settings_pack.int_types.piece_timeout.swigValue(), 2); s.setInteger(settings_pack.int_types.request_timeout.swigValue(), 4)
     // The people met last time are the way in, instead of a few well-known doors.
     val p = try { SessionParams(File(memory, "session").readBytes()).also { x -> x.settings = s } } catch (_: Exception) { SessionParams(s) }
     it.start(p); it.startDht(); sm = it
@@ -42,13 +48,27 @@ class Torrents(private val dir: File, private val memory: File, private val usb:
   /** Joins the network before a link is entered, so that it is ready when one is. */
   @Synchronized fun warm() { try { session() } catch (e: Exception) { Log.w(TAG, "torrent", e) } }
   private fun remember() = try { sm?.saveState()?.let { memory.mkdirs(); File(memory, "session").writeBytes(it) } } catch (e: Exception) { Log.w(TAG, "torrent", e) }
-  fun forget() { memory.listFiles { f -> f.name.endsWith(".torrent") }?.forEach { it.delete() } }
+  fun forget() { memory.listFiles { f -> f.name != "session" }?.forEach { it.delete() } }
 
   var began = 0L
+  @Volatile private var opened = 0; private var slow = ip_filter()
+  private fun utp(on: Boolean) = try { sm?.applySettings(SettingsPack().setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), on)) } catch (e: Exception) { Log.w(TAG, "torrent", e) }
+  private fun endpoint(p: PeerInfo) = p.ip().substringAfter("://").let { TcpEndpoint(it.substringBeforeLast(':').trim('[', ']'), it.substringAfterLast(':').toInt()) }
+  /** The player is waiting while some people send almost nothing. They are left out, and faster ones get their part. */
+  private fun nudge(o: Opened) { try {
+    val v = peer_info_vector(); o.handle.swig().get_peer_info(v); val all = v.toList(); val top = all.maxOfOrNull { it.payload_down_speed } ?: 0; val bad = all.filter { it.download_queue_length > 0 && it.payload_down_speed < minOf(60_000, top / 20) }
+    if (bad.isNotEmpty() && all.count { it.payload_down_speed > top / 10 } >= 2) { for (p in bad) { val a = endpoint(PeerInfo(p)).swig().address(); slow.add_rule(a, a, 1) }; sm?.swig()?.set_ip_filter(slow) }
+  } catch (e: Exception) { Log.w(TAG, "torrent", e) } }
+  /** The people a torrent was loaded from, to greet them first the next time. */
+  private fun friends(hash: String) = try { File(memory, "$hash.people").readLines().map { TcpEndpoint(it.substringBeforeLast(' '), it.substringAfterLast(' ').toInt()) } } catch (_: Exception) { null }
+  private fun befriend(o: Opened) = try { val l = o.handle.peerInfo().filter { it.totalDownload() > 0 }.sortedByDescending { it.totalDownload() }.take(40).map { p -> endpoint(p).let { "${it.address()} ${it.port()}" } }; if (l.isNotEmpty()) { memory.mkdirs(); File(memory, "${o.hash}.people").writeText(l.joinToString("\n")) }; Unit } catch (e: Exception) { Log.w(TAG, "torrent", e); Unit }
+
   /** Blocks until the file list arrives. `src` is a magnet link or a .torrent file. */
   @Synchronized fun open(src: String, stop: () -> Boolean): Opened {
     began = System.currentTimeMillis()
-    cur?.let { if (it.source == src && it.handle.isValid) return it }; close(); val s = session(); dir.mkdirs()
+    cur?.let { if (it.source == src && it.handle.isValid) return it }; close(); val s = session(); dir.mkdirs(); s.swig().set_ip_filter(ip_filter()); slow = ip_filter()
+    // Ordinary connections first. Those who can only be reached the other way (uTP) are tried a little later.
+    val round = ++opened; utp(false); Thread { Thread.sleep(8000); if (round == opened) utp(true) }.start()
     val hash: Sha1Hash; var trackers = listOf<String>()
     if (src.startsWith("magnet:", true)) {
       val hex = Regex("urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})").find(src)?.groupValues?.get(1) ?: throw Exception("This magnet link has no torrent in it")
@@ -56,14 +76,14 @@ class Torrents(private val dir: File, private val memory: File, private val usb:
       // The file list of a torrent opened before is kept, so it does not have to be asked for again.
       val known = try { File(memory, hash.toHex() + ".torrent").takeIf { it.exists() }?.let { TorrentInfo(it) } } catch (_: Exception) { null }
       if (known == null) s.download(src, dir, TorrentFlags.SEQUENTIAL_DOWNLOAD) else {
-        s.download(known, dir, null, null, null, TorrentFlags.SEQUENTIAL_DOWNLOAD)
+        s.download(known, dir, null, null, friends(hash.toHex()), TorrentFlags.SEQUENTIAL_DOWNLOAD)
         trackers = Regex("[?&]tr=([^&]+)").findAll(src).map { java.net.URLDecoder.decode(it.groupValues[1], "UTF-8") }.toList()
       }
     } else { val ti = TorrentInfo(File(src)); hash = ti.infoHash(); s.download(ti, dir, null, null, null, TorrentFlags.SEQUENTIAL_DOWNLOAD) }
     val until = System.currentTimeMillis() + 90000; var h: TorrentHandle? = null
     while (true) { h = h ?: s.find(hash); if (h != null && h.isValid && h.torrentFile() != null) break; if (stop()) { h?.let { s.remove(it) }; throw Exception("Cancelled") }; if (System.currentTimeMillis() > until) { h?.let { s.remove(it) }; throw Exception("Nobody is sharing this torrent right now") }; Thread.sleep(200) }
     val ti = h!!.torrentFile(); for (t in trackers) h.addTracker(AnnounceEntry(t))
-    if (src.startsWith("magnet:", true)) try { memory.mkdirs(); val f = File(memory, hash.toHex() + ".torrent"); if (!f.exists()) { f.writeBytes(Entry(libtorrent.write_torrent_file(h.swig().get_resume_data(torrent_handle.save_info_dict), libtorrent.getAllow_missing_piece_layer())).bencode()); memory.listFiles { x -> x.name.endsWith(".torrent") }?.sortedByDescending { it.lastModified() }?.drop(100)?.forEach { it.delete() } } } catch (e: Exception) { Log.w(TAG, "torrent", e) }
+    if (src.startsWith("magnet:", true)) try { memory.mkdirs(); val f = File(memory, hash.toHex() + ".torrent"); if (!f.exists()) { f.writeBytes(Entry(libtorrent.write_torrent_file(h.swig().get_resume_data(torrent_handle.save_info_dict), libtorrent.getAllow_missing_piece_layer())).bencode()); memory.listFiles { x -> x.name.endsWith(".torrent") }?.sortedByDescending { it.lastModified() }?.drop(100)?.forEach { it.delete(); File(memory, it.name.replace(".torrent", ".people")).delete() } } } catch (e: Exception) { Log.w(TAG, "torrent", e) }
     Log.i(TAG, "torrent: file list after ${System.currentTimeMillis() - began} ms"); val fs = ti.files(); val all = (0 until fs.numFiles()).map { TorrentFile(it, fs.fileName(it), fs.filePath(it), fs.fileSize(it), fs.fileOffset(it)) }
     h.prioritizeFiles(Array(all.size) { Priority.IGNORE }); settle { h.filePriorities().all { it == Priority.IGNORE } }; h.unsetFlags(TorrentFlags.AUTO_MANAGED); h.resume()
     val vids = all.filter { Files.isVideo(it.name) && !(it.name.contains("sample", true) && it.size < 300_000_000) }.sortedWith(compareBy(Files.natural) { it.path })
@@ -115,7 +135,7 @@ class Torrents(private val dir: File, private val memory: File, private val usb:
       while (pos <= b) {
         val piece = ((f.offset + pos) / o.pieceLength).toInt()
         if (piece != ahead) { ahead = piece; if (gen == generation) { if (!o.handle.havePiece(piece) && pos == a) order(o, f, piece) else { val end = minOf(piece + ahead(o), ((f.offset + f.size - 1) / o.pieceLength).toInt()); for (i in piece..end) if (!o.handle.havePiece(i)) o.handle.setPieceDeadline(i, (i - piece) * 250) } } }
-        var waited = 0; while (!o.handle.havePiece(piece)) { if (cur !== o || file !== f) return; Thread.sleep(40); waited += 40; if (waited % 1000 == 0) o.handle.setPieceDeadline(piece, 0); if (waited % 5000 == 0) Log.i(TAG, "torrent: waiting for piece $piece of ${o.pieces}, priority ${o.handle.piecePriority(piece)}") }
+        var waited = 0; while (!o.handle.havePiece(piece)) { if (cur !== o || file !== f) return; Thread.sleep(40); waited += 40; if (waited % 1000 == 0) o.handle.setPieceDeadline(piece, 0); if (waited >= 1200 && waited % 400 == 0 && gen == generation) nudge(o); if (waited % 5000 == 0) Log.i(TAG, "torrent: waiting for piece $piece of ${o.pieces}, priority ${o.handle.piecePriority(piece)}") }
         val end = minOf(b + 1, (piece + 1L) * o.pieceLength - f.offset); val x = raf ?: RandomAccessFile(disk, "r").also { raf = it }; x.seek(pos)
         while (pos < end) { val n = x.read(buf, 0, minOf(buf.size.toLong(), end - pos).toInt()); if (n <= 0) { Thread.sleep(50); x.seek(pos); continue }; out.write(buf, 0, n); pos += n }
       }
@@ -125,7 +145,7 @@ class Torrents(private val dir: File, private val memory: File, private val usb:
 
   /** Stops the current torrent. Unless kept, the downloaded part is deleted. */
   fun close() {
-    val o = cur ?: return; cur = null; file = null; remember(); try { sm?.remove(o.handle) } catch (e: Exception) { Log.w(TAG, "torrent", e) }
+    val o = cur ?: return; cur = null; file = null; opened++; befriend(o); remember(); try { sm?.remove(o.handle) } catch (e: Exception) { Log.w(TAG, "torrent", e) }
     if (!Settings.b("keepTorrents")) Thread { Thread.sleep(800); wipe() }.start()
   }
   @Synchronized fun wipe() { if (cur == null) for (d in listOf(dir) + usb()) d.listFiles()?.forEach { it.deleteRecursively() } }

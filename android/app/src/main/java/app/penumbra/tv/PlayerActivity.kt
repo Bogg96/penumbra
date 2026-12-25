@@ -283,7 +283,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   private fun toggle() { if (!ended) pause(!paused) }
   /** Lifts subtitles above the buttons while those are visible. */
   private fun lift(up: Boolean) { val p = Settings.i("subPos"); set("sub-pos", (if (up) minOf(p, 76) else p).toString()); subText.translationY = -dp((100 - (if (up) minOf(p, 76) else p)) * 5).toFloat() }
-  private fun show() { if (ctl.visibility != View.VISIBLE) lift(true); ctl.visibility = View.VISIBLE; header.visibility = View.VISIBLE; App.scope.launch { tick() }; if (openPanel.isEmpty() && buttons.focusedChild == null) buttons.getChildAt(0)?.requestFocus(); later() }
+  private fun show() { lift(true); ctl.visibility = View.VISIBLE; header.visibility = View.VISIBLE; App.scope.launch { tick() }; if (openPanel.isEmpty() && buttons.focusedChild == null) buttons.getChildAt(0)?.requestFocus(); later() }
   private fun hide() { if (openPanel.isNotEmpty()) return; if (ctl.visibility == View.VISIBLE) lift(false); ctl.visibility = View.GONE; header.visibility = View.GONE }
   private fun later() { hideJob?.cancel(); hideJob = App.scope.launch { delay(5000); if (!paused && openPanel.isEmpty() && status.visibility != View.VISIBLE) hide() } }
   private fun seek(dir: Int, repeat: Int) {

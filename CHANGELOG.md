@@ -1,6 +1,10 @@
 # What is new
 
 ## 1.2.0
+- Discover: films, series and anime worth watching, with ratings and descriptions. Tick what you have seen, and "For you" follows your taste.
+- Watched: a list of everything you have seen. What you finish in Penumbra is added by itself, and it never comes back in Discover.
+- Torrents with several episodes: next, previous, the video list and automatic next now work on Windows too, and the next episode is fetched before the current one ends.
+- Torrents no longer skip the first seconds of the picture when they start.
 - Skip opening and ending: a button appears when they start. Penumbra finds them by their name in the file, or by comparing the sound of the episodes in the folder. It can also skip them by itself (Settings, General).
 - Anime gets its own look: Penumbra recognises anime, turns Anime4K on for it, and keeps your film settings apart. If it is wrong about a series, press the Anime4K switch once and it remembers.
 - Anime starts with the Japanese sound and the full subtitles, not the ones that only translate signs and songs.

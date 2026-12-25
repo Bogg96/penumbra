@@ -75,6 +75,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   private var siblings: List<File> = emptyList()
   private var isAnime = false
   private var picked = false
+  private var ticked = false
   private var episode = false
   private var marks = listOf<Mark>()
   private var skipped = HashSet<String>()
@@ -154,7 +155,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, x: Int) { set("android-surface-size", "${w}x$x") }
   override fun surfaceDestroyed(h: SurfaceHolder) { val done = java.util.concurrent.CountDownLatch(1); tell { it.setPropertyString("vo", "null"); it.setOptionString("force-window", "no"); it.detachSurface(); done.countDown() }; if (mpv != null) done.await(700, java.util.concurrent.TimeUnit.MILLISECONDS) }
   private fun load() {
-    if (mpv == null) return; loaded = true; ended = false; gamma = ""; found = null; pos = 0.0; dur = 0.0; isAnime = false; episode = false; marks = emptyList(); skipped = HashSet(); last = -1.0; here = null; undo = null; skipBox.visibility = View.GONE; began = System.currentTimeMillis()
+    if (mpv == null) return; loaded = true; ended = false; gamma = ""; found = null; pos = 0.0; dur = 0.0; isAnime = false; episode = false; ticked = false; marks = emptyList(); skipped = HashSet(); last = -1.0; here = null; undo = null; skipBox.visibility = View.GONE; began = System.currentTimeMillis()
     // The engine keeps a chosen track number for the next video, where it can be another language.
     if (picked) { picked = false; set("aid", "auto"); set("sid", "auto") }
     val w = History.get(item.key); val at = if (Settings.b("resume") && w != null && !w.seen && w.pos > 20) w.pos - 2 else 0.0
@@ -254,6 +255,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   private fun save(done: Boolean = false) {
     if (!loaded || dur < 90 || pos <= 0) return; val seen = done || pos / dur > .95
     History.put(Watched(item.key, item.title, item.sub, if (seen) 0.0 else pos, dur, System.currentTimeMillis(), seen, item.torrent?.source)); saved = System.currentTimeMillis()
+    if (seen && !ticked) { ticked = true; val n = item.name; val a = isAnime; val m = dur / 60; App.scope.launch { Seen.finished(n, a, m)?.let { if (!isDestroyed) toast("$it is on your Watched list") } } }
   }
   private fun toast(s: String) { hint.text = s; hint.visibility = View.VISIBLE; hintJob?.cancel(); hintJob = App.scope.launch { delay(3500); hint.visibility = View.GONE } }
   private fun say(s: String) { status.text = s; status.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE }

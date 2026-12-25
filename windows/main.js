@@ -1,6 +1,6 @@
 const { app, BaseWindow, BrowserWindow, ipcMain, dialog, shell, screen, utilityProcess, nativeTheme, powerSaveBlocker, Menu, protocol, net: enet, clipboard } = require('electron')
 const fs = require('fs'); const fsp = fs.promises; const path = require('path'); const os = require('os'); const crypto = require('crypto'); const { execFile, spawn } = require('child_process'); const { pathToFileURL } = require('url')
-const { Store, importMpv } = require('./settings'); const { Mpv } = require('./engine'); const pic = require('./picture'); const anime = require('./anime'); const names = require('./names'); const subs = require('./subs'); const { Updater } = require('./updater'); const { Cast, discover } = require('./cast')
+const { Store, importMpv } = require('./settings'); const { Mpv } = require('./engine'); const pic = require('./picture'); const anime = require('./anime'); const films = require('./discover'); const names = require('./names'); const subs = require('./subs'); const { Updater } = require('./updater'); const { Cast, discover } = require('./cast')
 const WIN = process.platform === 'win32'
 const RES = app.isPackaged ? process.resourcesPath : __dirname
 const ENGINE = process.env.PENUMBRA_MPV || (WIN ? path.join(RES, 'engine', 'mpv.exe') : '/usr/bin/mpv')
@@ -128,7 +128,7 @@ function tick (t) {
 }
 function savePos (done) {
   if (!cur.path || !cur.loaded || cur.kind === 'url') return; lastSave = Date.now(); const d = V.duration; const t = V['time-pos']; if (!d || t == null || d < 90) return
-  const k = keyOf(cur.path); const o = store.h[k] || {}; const pct = t / d
+  const k = keyOf(cur.path); const o = store.h[k] || {}; const pct = t / d; if ((done || pct > 0.92) && !cur.ticked) { cur.ticked = true; tickOff({ ...cur.parsed, anime: cur.anime, minutes: d / 60 }) }
   store.h[k] = { ...o, path: cur.kind === 'torrent' ? cur.disk : cur.path, torrent: cur.torrent, title: cur.title, sub: cur.sub, pos: done || pct > 0.95 ? 0 : t, dur: d, seen: !!(o.seen || done || pct > 0.92), when: Date.now(), delay: V['sub-delay'] || 0, speed: V['sub-speed'] || 1, adelay: V['audio-delay'] || 0, vlang: o.vlang }; store.saveHistory()
 }
 // ---------- opening things ----------
@@ -156,7 +156,7 @@ async function play (src, o = {}) {
   const isDisc = !/^https?:/.test(src) && !path.extname(src) && fs.existsSync(path.join(src, 'BDMV'))
   const l = names.label(o.name || src); Object.assign(cur, { src, path: o.key || src, disk: o.disk || null, kind: o.kind || 'file', torrent: o.torrent || null, title: o.title || l.title, sub: l.sub, tags: l.tags, parsed: l.parsed, loaded: false, opts: o, name: o.name || path.basename(src), nosubs: o.nosubs })
   // Known before the file opens: changing the decoder a moment after the start would lose the first seconds of the picture.
-  crop = { rect: '', dynamic: cur.kind === 'torrent' && S.frame.crop !== 'off', varied: false }; noRtx = false; applyPicture(); const h = store.h[keyOf(cur.path)]; cur.hist = h
+  cur.ticked = false; crop = { rect: '', dynamic: cur.kind === 'torrent' && S.frame.crop !== 'off', varied: false }; noRtx = false; applyPicture(); const h = store.h[keyOf(cur.path)]; cur.hist = h
   const start = o.start ?? (S.general.resume && h && h.pos > 30 ? Math.max(0, h.pos - 3) : 0)
   cur.resumed = o.start == null && start > 0 ? start : 0
   push('loading', { title: cur.title, sub: cur.sub, tags: cur.tags, path: cur.path, kind: cur.kind, queue, index: nextIndex(0) }); win.setTitle(cur.title + ' - Penumbra')
@@ -236,6 +236,35 @@ function autoSkip (t) {
     if (m.kind === 'ending' && V.duration - m.b < 12 && !(S.general.autoNext && nextIndex(1) >= 0)) { skipped.add(m.kind); continue }
     push('skipped', m); skipMark(m); return
   }
+}
+
+// ---------- discover and the watched list ----------
+const LIST = path.join(DATA, 'list.json'); const mine = (() => { try { return JSON.parse(fs.readFileSync(LIST, 'utf8')) } catch { return { items: {}, no: {}, imported: false } } })()
+const saveList = () => { try { fs.writeFileSync(LIST + '.new', JSON.stringify(mine)); fs.renameSync(LIST + '.new', LIST) } catch (e) { log('list', e.message) } push('list', counts()) }
+const counts = () => Object.values(mine.items).filter(i => i.state === 'seen').length
+const byTime = () => Object.values(mine.items).sort((a, b) => b.when - a.when)
+function put (i, state, o = {}) { const old = mine.items[i.id]; if (state === 'started' && old && old.state === 'seen') return false; delete mine.no[i.id]; mine.items[i.id] = { ...films.small(i), state, when: o.when || Date.now(), season: o.season ?? old?.season, episode: o.episode ?? old?.episode, by: o.by || 'hand' }; return true }
+async function mark (i, state) { // seen, started, no (not for me) or nothing
+  if (state === 'no') { delete mine.items[i.id]; mine.no[i.id] = i.title } else if (!state) { delete mine.items[i.id]; delete mine.no[i.id] } else { if (!(i.genres || []).length || !(i.people || []).length) i = await films.full(i).catch(() => i); put(i, state) }
+  saveList(); return state
+}
+// What was finished here is ticked by itself, if it can be recognised without doubt.
+async function tickOff (p, when) {
+  if (!S.general.tick) return null
+  try { const i = await films.identify({ title: p.title, year: p.year, season: p.season, episode: p.episode, anime: p.anime, minutes: p.minutes }); if (!i || mine.no[i.id]) return null; const st = films.stage(i, p.season, p.episode); const had = mine.items[i.id]?.state; if (!put(i, st, { season: p.season, episode: p.episode, when, by: 'player' })) return null; saveList(); if (!when && st === 'seen' && had !== 'seen') toast(`${i.title} is on your Watched list`); return i } catch (e) { log('tick', p.title, e.message); return null }
+}
+let importing = false
+async function importSeen () { // once: what was finished before this list existed
+  if (mine.imported || importing) return; importing = true; const best = new Map()
+  for (const h of Object.values(store.h)) { if (!h.seen || !h.path) continue; const p = names.parse(h.path.split(/[\\/]/).pop()); const k = [p.title.toLowerCase(), p.year, p.season].join(); const o = best.get(k); if (!o || (p.episode || 0) > (o.p.episode || 0)) best.set(k, { p, h }) }
+  for (const { p, h } of [...best.values()].slice(0, 150)) { await tickOff({ ...p, anime: p.anime || !!(S.anime.shows || {})[p.title.toLowerCase()]?.anime, minutes: (h.dur || 0) / 60 }, h.when || 1); await new Promise(ok => setTimeout(ok, 700)) }
+  mine.imported = true; saveList(); importing = false
+}
+const known = l => l.map(i => ({ ...i, state: mine.items[i.id]?.state || (mine.no[i.id] ? 'no' : '') }))
+const DISCOVER = {
+  discover: async o => { importSeen(); if (o.sort === 'tips') { const l = byTime(); return { items: await films.tips({ kind: o.kind, genre: o.genre, seen: l, skip: Object.keys(mine.no) }), more: false, seen: l.filter(i => i.kind === o.kind).length } } const r = await films.browse(o); return { more: r.more, items: known(r.items).filter(i => !i.state) } },
+  discoverSearch: async (kind, q) => known(await films.search(kind, q)), discoverFull: async i => ({ ...await films.full(i), why: i.why, state: mine.items[i.id]?.state || '' }), genres: () => films.GENRES,
+  mark, watched: () => { importSeen(); return { items: byTime(), no: Object.keys(mine.no).length } }, showAgain: () => { mine.no = {}; saveList() }, country: () => (app.getLocaleCountryCode() || '').toLowerCase()
 }
 
 // ---------- black bars ----------
@@ -448,6 +477,7 @@ function watchUpdates () { if (!WIN && !process.env.PENUMBRA_FEED) return; const
 
 // ---------- requests from the interface ----------
 const API = {
+  ...DISCOVER,
   boot: () => ({ settings: S, places: places(), recent: recent(), langs: Object.fromEntries(Object.entries(subs.LANGS).map(([k, v]) => [k, v[0]])), win: WIN, version: app.getVersion(), update: updater.state, cast: cast.state, display, cur: cur.path ? { title: cur.title, sub: cur.sub, tags: cur.tags, path: cur.path, kind: cur.kind, loaded: cur.loaded } : null, props: V, fullscreen: win.isFullScreen(), queue, torDir: torDir(), sources: Object.fromEntries(Object.entries(subs.SOURCES).map(([k, v]) => [k, { name: v.name, key: !!v.key }])), importedFrom: S.importedFrom }),
   cmd: (...a) => mpv.cmd(...a), prop: (k, v) => { if (k === 'aid' && cur.anime) { const t = (V['track-list'] || []).find(x => x.type === 'audio' && x.id === v); if (t) { show().sound = anime.isJa(t) ? 'ja' : LG(t.lang); store.save() } } return mpv.set(k, v) },
   animeSet, skipMark: i => { if (marks[i]) skipMark(marks[i]) },

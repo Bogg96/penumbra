@@ -15,7 +15,7 @@ import java.io.File
 const val TAG = "Penumbra"
 
 class App : Application() {
-  override fun onCreate() { super.onCreate(); me = this; Settings.load(this); History.load(this); Ui.load(this) }
+  override fun onCreate() { super.onCreate(); me = this; Settings.load(this); History.load(this); Seen.load(this); Ui.load(this) }
   companion object {
     lateinit var me: App; private set
     val main = Handler(Looper.getMainLooper())
@@ -33,7 +33,7 @@ object Settings {
     "subLangs" to "ro,en", "subAuto" to true, "subSize" to 45, "subPos" to 100, "subColor" to "#DDDDDD", "subBox" to false,
     "matchRate" to true, "hwdec" to true, "passthrough" to false, "night" to false, "fill" to false, "resume" to true, "autoNext" to true, "updates" to true, "keepTorrents" to false, "upload" to 500, "seek" to 10,
     // Anime has its own picture settings: `look` says which ones are in use, the other set waits in lookFilm or lookAnime. `shows` is what was corrected by hand.
-    "skip" to "button", "animeAuto" to true, "animeSound" to "ja", "look" to "film", "lookFilm" to "", "lookAnime" to "", "shows" to "{}")
+    "skip" to "button", "tick" to true, "animeAuto" to true, "animeSound" to "ja", "look" to "film", "lookFilm" to "", "lookAnime" to "", "shows" to "{}")
   private lateinit var file: File; private var o = JSONObject()
   fun load(c: Context) { file = File(c.filesDir, "settings.json"); o = try { JSONObject(file.readText()) } catch (_: Exception) { JSONObject() } }
   operator fun set(k: String, v: Any) { o.put(k, v); write(file, o.toString()) }
@@ -74,6 +74,34 @@ object History {
   fun clear() { m.clear(); save() }
   fun recent() = m.values.sortedByDescending { it.time }
   private fun save() { val a = JSONArray(); for (w in recent().take(400)) a.put(JSONObject().put("k", w.key).put("t", w.title).put("s", w.sub).put("p", w.pos).put("d", w.dur).put("w", w.time).put("n", w.seen).put("m", w.torrent ?: "")); write(file, a.toString()) }
+}
+
+/** Films, series and anime that were seen, or are not wanted. The same format as list.json in the Windows version. */
+object Seen {
+  private lateinit var file: File; private var items = LinkedHashMap<String, JSONObject>(); private var no = LinkedHashMap<String, String>(); private var imported = false
+  fun load(c: Context) { file = File(c.filesDir, "list.json"); try { val o = JSONObject(file.readText()); o.getJSONObject("items").let { m -> for (k in m.keys()) items[k] = m.getJSONObject(k) }; o.getJSONObject("no").let { m -> for (k in m.keys()) no[k] = m.getString(k) }; imported = o.optBoolean("imported") } catch (_: Exception) { } }
+  private fun save() = write(file, JSONObject().put("items", JSONObject(items as Map<*, *>)).put("no", JSONObject(no as Map<*, *>)).put("imported", imported).toString())
+  fun all(): List<JSONObject> = items.values.sortedByDescending { it.optLong("when") }
+  fun hidden(): List<String> = no.keys.toList()
+  fun state(id: String): String = items[id]?.optString("state") ?: if (id in no) "no" else ""
+  private fun put(i: JSONObject, state: String, season: Any? = null, episode: Any? = null, at: Long = System.currentTimeMillis(), by: String = "hand"): Boolean {
+    val id = i.getString("id"); val old = items[id]; if (state == "started" && old?.optString("state") == "seen") return false; no.remove(id); val o = JSONObject(); for (k in listOf("id", "kind", "title", "year", "rating", "genres", "people", "poster", "link")) o.put(k, i.opt(k))
+    items[id] = o.put("state", state).put("when", at).put("season", season ?: old?.opt("season")).put("episode", episode ?: old?.opt("episode")).put("by", by); return true
+  }
+  /** `state` is seen, started, no (not for me) or empty (off the list). */
+  suspend fun mark(i: JSONObject, state: String) {
+    val id = i.getString("id"); when (state) { "no" -> { items.remove(id); no[id] = i.optString("title") }; "" -> { items.remove(id); no.remove(id) }; else -> { put(i, state); if ((i.optJSONArray("genres")?.length() ?: 0) == 0 || (i.optJSONArray("people")?.length() ?: 0) == 0) try { val f = Core.full(i); if (state(id) == state) put(f, state) } catch (e: Exception) { Log.w(TAG, "seen", e) } } }; save()
+  }
+  fun showAgain() { no.clear(); save() }
+  /** Ticks a video that was watched to the end, if it can be recognised without doubt. Gives its title when it is new on the list. */
+  suspend fun finished(name: String, anime: Boolean, minutes: Double, at: Long = System.currentTimeMillis()): String? {
+    if (!Settings.b("tick")) return null; val r = try { Core.finished(name, anime, minutes) } catch (e: Exception) { Log.w(TAG, "tick", e); null } ?: return null; val i = r.getJSONObject("item"); val id = i.getString("id"); if (id in no) return null; val had = state(id); val st = r.getString("state")
+    if (!put(i, st, r.opt("season")?.takeIf { it != JSONObject.NULL }, r.opt("episode")?.takeIf { it != JSONObject.NULL }, at, "player")) return null; save(); Log.i(TAG, "ticked: ${i.optString("title")} $st"); return if (st == "seen" && had != "seen") i.optString("title") else null
+  }
+  /** Once: what was finished before this list existed. */
+  suspend fun import(done: () -> Unit) {
+    if (imported) return; imported = true; val l = History.recent().filter { it.seen && it.key.startsWith("/") }.take(100); for (w in l.sortedBy { it.time }) { finished(File(w.key).name, false, w.dur / 60, w.time); kotlinx.coroutines.delay(700) }; save(); if (l.isNotEmpty()) done()
+  }
 }
 
 /** What the player should open. */

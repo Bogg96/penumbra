@@ -32,7 +32,8 @@ object Core {
       k.function("host_text") { x -> text(b64(x[0] as String), x[1] as String, x[2] as Boolean) }
       k.function("host_write") { x -> val f = File(x[0] as String); f.parentFile?.mkdirs(); f.writeText(x[1] as String); true }
       k.function("host_done") { x -> result = x[1] as String; true }
-      k.asyncFunction("host_fetch") { x -> withContext(Dispatchers.IO) { fetch(x[0] as String, JSONObject(x[1] as String), (x[2] as Number).toInt()) } }
+      k.asyncFunction("host_fetch") { x -> withContext(Dispatchers.IO) { fetch(x[0] as String, JSONObject(x[1] as String), (x[2] as Number).toInt(), x.getOrNull(3) as? String ?: "") } }
+      k.asyncFunction("host_wait") { x -> kotlinx.coroutines.delay((x[0] as Number).toLong()); true }
       k.evaluate<Any?>(App.me.assets.open("core.js").reader().readText() + "\n;null"); js = k
     }
     result = ""; q.evaluate<Any?>("globalThis.penumbra('1', ${JSONObject.quote(fn)}, ${JSONObject.quote(JSONArray(a.toList()).toString())}).then(() => null)")
@@ -43,8 +44,9 @@ object Core {
     val d = Charset.forName(enc).newDecoder(); val a = if (strict) CodingErrorAction.REPORT else CodingErrorAction.REPLACE; d.onMalformedInput(a).onUnmappableCharacter(a).decode(ByteBuffer.wrap(b)).toString()
   } catch (_: Exception) { null }
 
-  private fun fetch(u: String, h: JSONObject, ms: Int): String = try {
+  private fun fetch(u: String, h: JSONObject, ms: Int, body: String): String = try {
     val c = URL(u).openConnection() as HttpURLConnection; c.connectTimeout = ms; c.readTimeout = ms; c.setRequestProperty("User-Agent", "Penumbra/1.0"); for (k in h.keys()) c.setRequestProperty(k, h.getString(k))
+    if (body.isNotEmpty()) { c.requestMethod = "POST"; c.doOutput = true; c.outputStream.use { it.write(body.toByteArray()) } }
     val s = c.responseCode; val d = (if (s < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0); JSONObject().put("status", s).put("body", Base64.encodeToString(d, Base64.NO_WRAP)).toString()
   } catch (e: Exception) { JSONObject().put("error", e.message ?: e.javaClass.simpleName).toString() }
 
@@ -53,6 +55,11 @@ object Core {
     if (need.isNotEmpty()) { try { val r = call("labels", JSONArray(need)) as JSONArray; need.forEachIndexed { i, n -> val x = r.getJSONObject(i); val t = x.getJSONArray("tags"); cache[n] = Label(x.getString("title"), x.getString("sub"), List(t.length()) { j -> t.getString(j) }, if (x.isNull("season")) null else x.getInt("season"), if (x.isNull("episode")) null else x.getInt("episode")) } } catch (e: Exception) { android.util.Log.w(TAG, "names", e) } }
     return names.map { cache[it] ?: Label(it, "", emptyList(), null, null) }
   }
+  suspend fun discover(o: JSONObject): JSONObject = call("discover", o) as JSONObject
+  suspend fun full(i: JSONObject): JSONObject = call("full", i) as JSONObject
+  suspend fun genres(): JSONObject = call("genres") as JSONObject
+  /** What a finished video was: the title, and whether the whole series is done. Null when in doubt. */
+  suspend fun finished(file: String, anime: Boolean, minutes: Double): JSONObject? = call("finished", JSONObject().put("file", file).put("anime", anime).put("minutes", minutes)) as? JSONObject
   /** Is this anime, which tracks fit, and which parts are named as opening or ending. */
   suspend fun look(o: JSONObject): JSONObject = call("look", o) as JSONObject
   suspend fun langs(): Map<String, String> { val o = call("langs") as JSONObject; return o.keys().asSequence().associateWith { o.getString(it) } }

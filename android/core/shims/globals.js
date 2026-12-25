@@ -8,7 +8,8 @@ export class TextDecoder { constructor (e = 'utf-8', o = {}) { this.e = e; this.
 export const AbortSignal = { timeout: ms => ({ ms }) }
 export class URL { constructor (u) { this.u = u; this.q = []; this.searchParams = { set: (k, v) => this.q.push(encodeURIComponent(k) + '=' + encodeURIComponent(v)) } } toString () { return this.u + (this.q.length ? '?' + this.q.join('&') : '') } }
 export async function fetch (u, o = {}) {
-  const r = JSON.parse(await host_fetch(String(u), JSON.stringify(o.headers || {}), (o.signal && o.signal.ms) || 15000)); if (r.error) throw new Error(r.error)
-  const data = unb64(r.body); return { ok: r.status >= 200 && r.status < 300, status: r.status, text: async () => host_text(r.body, 'utf-8', false), json: async () => JSON.parse(host_text(r.body, 'utf-8', false)), arrayBuffer: async () => data.buffer }
+  const r = JSON.parse(await host_fetch(String(u), JSON.stringify(o.headers || {}), (o.signal && o.signal.ms) || 15000, o.body || '')); if (r.error) throw new Error(r.error)
+  return { ok: r.status >= 200 && r.status < 300, status: r.status, text: async () => host_text(r.body, 'utf-8', false), json: async () => JSON.parse(host_text(r.body, 'utf-8', false)), arrayBuffer: async () => unb64(r.body).buffer }
 }
 export const Intl = { Collator: class { compare (a, b) { return a < b ? -1 : a > b ? 1 : 0 } } }
+export const setTimeout = (f, ms) => { host_wait(ms || 0).then(() => f()) }

@@ -17,5 +17,7 @@ Owner: Bogg96. One repository, two programs: `windows/` (Electron + mpv.exe) and
 - `windows/anime.js` decides what is anime, which tracks fit and where openings are; the TV app runs the same file, except for the sound comparison, which `Skips.kt` repeats in Kotlin for speed. Change both. `node tools/anime-test.js` checks the decisions, `tools/anime-clips.sh` makes test episodes.
 - The engine keeps `aid` and `sid` for the next video, so they are set back to `auto` after an automatic choice.
 - Windows: in full screen the whole button layer is moved away while idle (`park`), so anything that must appear by itself has to call `unpark`.
+- `windows/discover.js` (films and series from Cinemeta, anime from AniList, both without a key) runs in both apps. The watched list is `list.json`, the same format in both. Discover shows information, trailers and official services only, never where to download.
+- Windows: episodes of a torrent stand in `queue` as `tor:<hash>:<file number>`. Decoder settings must be set before `loadfile`; changing them just after the start loses the first seconds.
 - Do not add piracy sites or their search (1337x, streaming sites). Magnet links that the user pastes are fine.
 - Interface text is plain English for non-technical people, without jargon.

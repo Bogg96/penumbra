@@ -103,7 +103,11 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     App.scope.launch { while (!isDestroyed) { delay(1000); tick() } }
   }
   private fun opt(k: String, v: String) { val r = mpv!!.setOptionString(k, v); if (r < 0) Log.w(TAG, "option $k=$v: $r") }
-  private fun set(k: String, v: String) { mpv?.setPropertyString(k, v) }
+  // The engine can be busy for seconds on a slow box, so everything that waits for it runs on this thread, in order.
+  private val engine = java.util.concurrent.Executors.newSingleThreadExecutor()
+  private fun tell(f: (MPVLib) -> Unit) { val m = mpv ?: return; engine.execute { try { f(m) } catch (e: Exception) { Log.w(TAG, "engine", e) } } }
+  private fun set(k: String, v: String) = tell { it.setPropertyString(k, v) }
+  private fun pause(on: Boolean) = tell { it.setPropertyBoolean("pause", on) }
   private fun decoder() = if (Settings.b("hwdec")) "mediacodec,mediacodec-copy" else "no"
   private fun startEngine() {
     val m = MPVLib.create(applicationContext) ?: run { Sheet(this, "The player could not start").buttons("Close" to { finish() }).show(); return }
@@ -132,21 +136,21 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     File(d, "ca.pem").printWriter().use { w -> for (a in ks.aliases()) { val c = ks.getCertificate(a) as? X509Certificate ?: continue; w.println("-----BEGIN CERTIFICATE-----\n" + Base64.encodeToString(c.encoded, Base64.DEFAULT).trim() + "\n-----END CERTIFICATE-----") } }
     stamp.createNewFile(); return d
   }
-  override fun surfaceCreated(h: SurfaceHolder) { val m = mpv ?: return; m.attachSurface(h.surface); m.setOptionString("force-window", "yes"); set("vo", if (tvOutput) "mediacodec_embed" else "gpu-next"); if (!loaded) load() }
+  override fun surfaceCreated(h: SurfaceHolder) { val s = h.surface; val vo = if (tvOutput) "mediacodec_embed" else "gpu-next"; tell { if (s.isValid) { it.attachSurface(s); it.setOptionString("force-window", "yes"); it.setPropertyString("vo", vo) } }; if (!loaded) load() }
   override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, x: Int) { set("android-surface-size", "${w}x$x") }
-  override fun surfaceDestroyed(h: SurfaceHolder) { val m = mpv ?: return; set("vo", "null"); m.setOptionString("force-window", "no"); m.detachSurface() }
+  override fun surfaceDestroyed(h: SurfaceHolder) { val done = java.util.concurrent.CountDownLatch(1); tell { it.setPropertyString("vo", "null"); it.setOptionString("force-window", "no"); it.detachSurface(); done.countDown() }; if (mpv != null) done.await(700, java.util.concurrent.TimeUnit.MILLISECONDS) }
   private fun load() {
-    val m = mpv ?: return; loaded = true; ended = false; gamma = ""; found = null; pos = 0.0; dur = 0.0
+    if (mpv == null) return; loaded = true; ended = false; gamma = ""; found = null; pos = 0.0; dur = 0.0
     val w = History.get(item.key); val at = if (Settings.b("resume") && w != null && !w.seen && w.pos > 20) w.pos - 2 else 0.0
-    m.setOptionString("start", if (at > 0) String.format(Locale.ROOT, "%.2f", at) else "none"); m.command(arrayOf("loadfile", item.url)); m.setPropertyBoolean("pause", false)
+    val url = item.url; tell { it.setOptionString("start", if (at > 0) String.format(Locale.ROOT, "%.2f", at) else "none"); it.command(arrayOf("loadfile", url)); it.setPropertyBoolean("pause", false) }
     siblings = if (item.key.startsWith("/")) File(item.key).parentFile?.let { Files.list(it).second } ?: emptyList() else emptyList()
   }
-  override fun onStop() { save(); mpv?.setPropertyBoolean("pause", true); super.onStop() }
+  override fun onStop() { save(); pause(true); super.onStop() }
   override fun onDestroy() {
     for (j in listOf(nextJob, autoJob, hideJob, seekJob)) j?.cancel(); val m = mpv; mpv = null
     val t = isFinishing && ::item.isInitialized && item.torrent != null; val me = this
     // Closing the engine can take a second on a slow box, so the screen does not wait for it.
-    Thread { if (m != null) { m.removeObserver(me); m.destroy() }; if (t && !torrentAgain()) App.torrents.close() }.start(); super.onDestroy()
+    engine.execute { if (m != null) { m.removeObserver(me); m.destroy() }; if (t && !torrentAgain()) App.torrents.close() }; engine.shutdown(); super.onDestroy()
   }
 
   /** The same torrent may already be open again in a new player. */
@@ -169,7 +173,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     "sid", "aid" -> if (openPanel in listOf("subs", "sound")) drawPanel()
   } } }
 
-  private fun onLoaded() { mpv?.setOptionString("start", "none"); drawTitle(); drawButtons(); if (Settings.b("subAuto")) autoSubs() }
+  private fun onLoaded() { tell { it.setOptionString("start", "none") }; drawTitle(); drawButtons(); if (Settings.b("subAuto")) autoSubs() }
   private fun onEnd() {
     if (ended || !loaded || dur <= 0) return; ended = true; save(true)
     val n = next(); if (n == null || !Settings.b("autoNext")) { finish(); return }
@@ -261,7 +265,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     }
   }
   private suspend fun add(s: Subtitle, f: Found): Boolean = try {
-    val file = Core.download(s, f.query, File(cacheDir, "subs/" + item.name.substringBeforeLast('.').take(100).replace('/', '_')).path); mpv?.command(arrayOf("sub-add", file, "select", s.source, s.code)); true
+    val file = Core.download(s, f.query, File(cacheDir, "subs/" + item.name.substringBeforeLast('.').take(100).replace('/', '_')).path); tell { it.command(arrayOf("sub-add", file, "select", s.source, s.code)) }; true
   } catch (e: Exception) { Log.w(TAG, "sub", e); toast("This subtitle did not download. Try another one."); false }
 
   // ---------- controls ----------
@@ -276,18 +280,20 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     if (had != null) buttons.findViewWithTag<View>(had)?.requestFocus()
   }
   private fun anime() { val c = Settings.s("anime"); if (c != "off") { animeMode = c; Settings["anime"] = "off" } else Settings["anime"] = animeMode; applyPicture(); drawButtons() }
-  private fun toggle() { if (!ended) mpv?.setPropertyBoolean("pause", !paused) }
-  private fun show() { ctl.visibility = View.VISIBLE; header.visibility = View.VISIBLE; App.scope.launch { tick() }; if (openPanel.isEmpty() && buttons.focusedChild == null) buttons.getChildAt(0)?.requestFocus(); later() }
-  private fun hide() { if (openPanel.isNotEmpty()) return; ctl.visibility = View.GONE; header.visibility = View.GONE }
+  private fun toggle() { if (!ended) pause(!paused) }
+  /** Lifts subtitles above the buttons while those are visible. */
+  private fun lift(up: Boolean) { val p = Settings.i("subPos"); set("sub-pos", (if (up) minOf(p, 76) else p).toString()); subText.translationY = -dp((100 - (if (up) minOf(p, 76) else p)) * 5).toFloat() }
+  private fun show() { if (ctl.visibility != View.VISIBLE) lift(true); ctl.visibility = View.VISIBLE; header.visibility = View.VISIBLE; App.scope.launch { tick() }; if (openPanel.isEmpty() && buttons.focusedChild == null) buttons.getChildAt(0)?.requestFocus(); later() }
+  private fun hide() { if (openPanel.isNotEmpty()) return; if (ctl.visibility == View.VISIBLE) lift(false); ctl.visibility = View.GONE; header.visibility = View.GONE }
   private fun later() { hideJob?.cancel(); hideJob = App.scope.launch { delay(5000); if (!paused && openPanel.isEmpty() && status.visibility != View.VISIBLE) hide() } }
   private fun seek(dir: Int, repeat: Int) {
     if (dur <= 0) return; val step = Settings.i("seek") * when { repeat > 25 -> 12; repeat > 10 -> 6; repeat > 3 -> 2; else -> 1 }; val t = ((seekTo ?: pos) + dir * step).coerceIn(0.0, maxOf(0.0, dur - 3)); seekTo = t
     ctl.visibility = View.VISIBLE; header.visibility = View.VISIBLE; time.text = hms(t); remain.text = "−" + hms(dur - t); bar.part = (t / dur).toFloat(); later()
-    seekJob?.cancel(); seekJob = App.scope.launch { delay(if (repeat > 0) 350 else 180); pos = t; mpv?.command(arrayOf("seek", String.format(Locale.ROOT, "%.2f", t), "absolute")); delay(500); seekTo = null }
+    seekJob?.cancel(); seekJob = App.scope.launch { delay(if (repeat > 0) 350 else 180); pos = t; tell { it.command(arrayOf("seek", String.format(Locale.ROOT, "%.2f", t), "absolute")) }; delay(500); seekTo = null }
   }
 
   // ---------- side panel ----------
-  private fun panel(p: String) { openPanel = p; ctl.visibility = View.GONE; header.visibility = View.GONE; side.visibility = View.VISIBLE; drawPanel(true) }
+  private fun panel(p: String) { openPanel = p; lift(false); ctl.visibility = View.GONE; header.visibility = View.GONE; side.visibility = View.VISIBLE; drawPanel(true) }
   private fun closePanel() { val p = openPanel; openPanel = ""; side.visibility = View.GONE; side.removeAllViews(); show(); buttons.findViewWithTag<View>(p)?.requestFocus() }
   private fun drawPanel(first: Boolean = false) {
     val old = side.getChildAt(0) as? LinearLayout; val at = old?.let { b -> (0 until b.childCount).firstOrNull { b.getChildAt(it).isFocused } }; val label = at?.let { (old.getChildAt(it).tag as? Item)?.title }; val y = side.scrollY
@@ -302,6 +308,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     val f = (if (first || label == null) null else rows.firstOrNull { (it.tag as Item).title == label }) ?: at?.let { c.getChildAt(minOf(it, c.childCount - 1)) as? RowView } ?: rows.firstOrNull { !(it.tag as Item).idle } ?: rows.firstOrNull()
     side.scrollTo(0, if (first) 0 else y); f?.requestFocus()
   }
+  /** Draws the panel again once the engine has done what was asked. */
+  private fun redraw() = tell { App.ui { if (openPanel.isNotEmpty()) drawPanel() } }
   private fun adjust(k: String, title: String, sub: String, lo: Double, hi: Double, by: Double, show: (Double) -> String, apply: () -> Unit) = Item(title, sub, value = "‹  ${show(Settings.d(k))}  ›", step = { d -> val v = (Math.round((Settings.d(k) + d * by) / by) * by).coerceIn(lo, hi); Settings[k] = if (by >= 1) v.toInt() else Math.round(v * 1000) / 1000.0; apply() }) { }
   private fun flip(k: String, title: String, sub: String, apply: () -> Unit) = Item(title, sub, on = Settings.b(k)) { Settings[k] = !Settings.b(k); apply(); drawPanel() }
   private fun signed(v: Double) = (if (v > 0) "+" else "") + v.toInt()
@@ -321,7 +329,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   }
   private fun soundItems(): List<Item> {
     val l = ArrayList<Item>()
-    for (t in tracks("audio")) l += Item(langName(t.lang), listOf(t.title, t.codec.uppercase(), if (t.channels.isEmpty()) "" else t.channels + " channels").filter { it.isNotEmpty() }.joinToString("  "), value = if (t.selected) "On" else null) { set("aid", t.id.toString()); drawPanel() }
+    for (t in tracks("audio")) l += Item(langName(t.lang), listOf(t.title, t.codec.uppercase(), if (t.channels.isEmpty()) "" else t.channels + " channels").filter { it.isNotEmpty() }.joinToString("  "), value = if (t.selected) "On" else null) { set("aid", t.id.toString()); redraw() }
     val d = mpv?.getPropertyDouble("audio-delay") ?: 0.0; l += Item("Adjust", head = true)
     l += Item("Sound delay", "If lips and voices do not match.", value = "‹  ${Math.round(d * 1000)} ms  ›", step = { x -> mpv?.setPropertyDouble("audio-delay", Math.round((d + x * .05) * 100) / 100.0) }) { }
     l += flip("night", "Night mode", "Makes quiet voices louder and loud scenes softer.") { applySound() }
@@ -330,8 +338,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   }
   private fun subItems(): List<Item> {
     val l = ArrayList<Item>(); val ts = tracks("sub"); val pictures = listOf("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle")
-    l += Item("Off", value = if (ts.none { it.selected }) "On" else null) { set("sid", "no"); drawPanel() }
-    for (t in ts) l += Item(langName(t.lang), listOf(t.title, if (t.external) "" else "In the film", if (tvOutput && t.codec in pictures) "Picture subtitle, not shown with the TV's own HDR" else "").filter { it.isNotEmpty() }.joinToString("  "), value = if (t.selected) "On" else null) { set("sid", t.id.toString()); drawPanel() }
+    l += Item("Off", value = if (ts.none { it.selected }) "On" else null) { set("sid", "no"); redraw() }
+    for (t in ts) l += Item(langName(t.lang), listOf(t.title, if (t.external) "" else "In the film", if (tvOutput && t.codec in pictures) "Picture subtitle, not shown with the TV's own HDR" else "").filter { it.isNotEmpty() }.joinToString("  "), value = if (t.selected) "On" else null) { set("sid", t.id.toString()); redraw() }
     val d = mpv?.getPropertyDouble("sub-delay") ?: 0.0; l += Item("Timing and look", head = true)
     l += Item("Timing", "Right if the text comes too early, left if it comes too late.", value = "‹  ${if (d > 0) "+" else ""}${String.format(Locale.ROOT, "%.1f", d)} s  ›", step = { x -> mpv?.setPropertyDouble("sub-delay", Math.round((d + x * .1) * 10) / 10.0) }) { }
     l += adjust("subSize", "Size", "", 20.0, 90.0, 5.0, { it.toInt().toString() }, ::applySubs); l += adjust("subPos", "Height on screen", "", 50.0, 100.0, 5.0, { if (it >= 100) "Bottom" else "${(100 - it).toInt()}% up" }, ::applySubs); l += flip("subBox", "Dark box behind the text", "", ::applySubs)
@@ -340,7 +348,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     else if (f == null) l += Item("Search for subtitles", item.title, R.drawable.i_down) { App.scope.launch { if (search() == null) toast("The subtitle sites did not answer") } }
     else {
       if (f.subs.isEmpty()) l += Item("Nothing found", (listOf("For ${f.title.ifEmpty { item.title }}") + f.errors).joinToString("\n")) { App.scope.launch { search() } }
-      for (k in Settings.langs()) for (s in f.subs.filter { it.code == k }.take(12)) l += Item("${s.lang}, ${s.score}%", s.release + "\n" + s.source, R.drawable.i_down) { App.scope.launch { if (add(s, f)) { toast("${s.lang} subtitle added"); if (openPanel == "subs") drawPanel() } } }
+      for (k in Settings.langs()) for (s in f.subs.filter { it.code == k }.take(12)) l += Item("${s.lang}, ${s.score}%", s.release + "\n" + s.source, R.drawable.i_down) { App.scope.launch { if (add(s, f)) { toast("${s.lang} subtitle added"); redraw() } } }
     }
     return l
   }
@@ -350,8 +358,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     val k = e.keyCode; val down = e.action == KeyEvent.ACTION_DOWN; val once = down && e.repeatCount == 0
     when (k) {
       KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> { if (once) { toggle(); show() }; return true }
-      KeyEvent.KEYCODE_MEDIA_PLAY -> { if (once) mpv?.setPropertyBoolean("pause", false); return true }
-      KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (once) { mpv?.setPropertyBoolean("pause", true); show() }; return true }
+      KeyEvent.KEYCODE_MEDIA_PLAY -> { if (once) pause(false); return true }
+      KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (once) { pause(true); show() }; return true }
       KeyEvent.KEYCODE_MEDIA_STOP -> { if (once) finish(); return true }
       KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) seek(-1, e.repeatCount); return true }
       KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) seek(1, e.repeatCount); return true }

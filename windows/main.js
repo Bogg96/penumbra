@@ -118,11 +118,13 @@ function onEvent (e) {
   if (e.event === 'client-message') log(e.args)
 }
 const keyOf = p => /^https?:\/\/127\.0\.0\.1/.test(p) ? decodeURIComponent(p.replace(/^.*?\/webtorrent\//, 'torrent:')) : p
-let lastSave = 0; let lastTick = 0
+let lastSave = 0; let lastTick = 0; let aheadOf = null
 function tick (t) {
   const now = Date.now(); if (now - lastTick > 900) { lastTick = now; const d = V.duration; if (win && !win.isDestroyed()) win.setProgressBar(d ? Math.min(1, t / d) : -1, { mode: V.pause ? 'paused' : 'normal' }) }
   if (cur.loaded && now - lastSave > 5000) savePos()
   if (cur.loaded) autoSkip(t)
+  // Near the end of an episode, the next one of the torrent is fetched already, so that it starts at once.
+  if (cur.torrent && torDone && S.general.autoNext && V.duration > 0 && t / V.duration > 0.6) { const n = queue[nextIndex(1)]; if (n && aheadOf !== n) { aheadOf = n; tor('ahead', { hash: cur.torrent.hash, i: torOf(n).i, helper: WIN && fs.existsSync(HDRCTL) ? HDRCTL : null }).catch(e => log('ahead', e.message)) } }
 }
 function savePos (done) {
   if (!cur.path || !cur.loaded || cur.kind === 'url') return; lastSave = Date.now(); const d = V.duration; const t = V['time-pos']; if (!d || t == null || d < 90) return
@@ -153,10 +155,11 @@ async function play (src, o = {}) {
   savePos(); flushLoaded(); clearTimeout(play.t)
   const isDisc = !/^https?:/.test(src) && !path.extname(src) && fs.existsSync(path.join(src, 'BDMV'))
   const l = names.label(o.name || src); Object.assign(cur, { src, path: o.key || src, disk: o.disk || null, kind: o.kind || 'file', torrent: o.torrent || null, title: o.title || l.title, sub: l.sub, tags: l.tags, parsed: l.parsed, loaded: false, opts: o, name: o.name || path.basename(src), nosubs: o.nosubs })
-  crop = { rect: '', dynamic: false, varied: false }; noRtx = false; const h = store.h[keyOf(cur.path)]; cur.hist = h
+  // Known before the file opens: changing the decoder a moment after the start would lose the first seconds of the picture.
+  crop = { rect: '', dynamic: cur.kind === 'torrent' && S.frame.crop !== 'off', varied: false }; noRtx = false; applyPicture(); const h = store.h[keyOf(cur.path)]; cur.hist = h
   const start = o.start ?? (S.general.resume && h && h.pos > 30 ? Math.max(0, h.pos - 3) : 0)
   cur.resumed = o.start == null && start > 0 ? start : 0
-  push('loading', { title: cur.title, sub: cur.sub, tags: cur.tags, path: cur.path, kind: cur.kind, queue, index: queue.indexOf(src) }); win.setTitle(cur.title + ' - Penumbra')
+  push('loading', { title: cur.title, sub: cur.sub, tags: cur.tags, path: cur.path, kind: cur.kind, queue, index: nextIndex(0) }); win.setTitle(cur.title + ' - Penumbra')
   const url = isDisc ? 'bd://' : src; if (isDisc) await mpv.set('bluray-device', src).catch(() => {})
   const opts = []; if (start) opts.push('start=' + start.toFixed(2)); opts.push('pause=no')
   if (!V['mpv-version']) V['mpv-version'] = await mpv.get('mpv-version').catch(() => ''); const old = /\b0\.3[0-7]\./.test(V['mpv-version'] || ''); if (old) await mpv.cmd('loadfile', url, 'replace', opts.join(',')).catch(e => log(e.message)); else await mpv.cmd('loadfile', url, 'replace', -1, opts.join(',')).catch(e => { log('loadfile', e.message); toast('Could not open this file', 'warn') })
@@ -179,9 +182,13 @@ async function onLoaded () {
   pickSubs(tracks, alive)
   if (cur.kind === 'file') seekThumb.prepare(cur.src, hdr)
 }
-function nextIndex (d) { const i = queue.indexOf(cur.src); const j = i + d; return i >= 0 && queue[j] ? j : -1 }
-function step (d) { const j = nextIndex(d); if (j < 0) return toast(d > 0 ? 'This is the last video here' : 'This is the first video here'); play(queue[j], queue[j] === cur.src ? cur.opts : cur.kind === 'torrent' ? {} : {}) }
-function onEnd () { savePos(true); if (V['loop-file'] && V['loop-file'] !== 'no') return; if (cur.kind === 'file' && S.general.autoNext && nextIndex(1) >= 0) { push('next', { title: names.label(queue[nextIndex(1)]).title, sub: names.label(queue[nextIndex(1)]).sub, in: 6 }); clearTimeout(play.t); play.t = setTimeout(() => { if (V['eof-reached']) step(1) }, 6000) } else push('ended') }
+// Episodes of a torrent stand in the queue as tor:<hash>:<number of the file>.
+const torOf = q => { const m = /^tor:([0-9a-f]+):(\d+)$/.exec(q || ''); return m && { hash: m[1], i: +m[2], info: torInfo.get(m[1]) } }
+const nameOf = q => { const t = torOf(q); return t ? t.info?.files.find(f => f.i === t.i)?.name || '' : q }
+const playQ = q => { const t = torOf(q); return t ? torrentPlay(t.hash, t.i) : play(q) }
+function nextIndex (d) { const i = queue.indexOf(cur.torrent ? `tor:${cur.torrent.hash}:${cur.torrent.i}` : cur.src); const j = i + d; return i >= 0 && queue[j] ? j : -1 }
+function step (d) { const j = nextIndex(d); if (j < 0) return toast(d > 0 ? 'This is the last video here' : 'This is the first video here'); return playQ(queue[j]) }
+function onEnd () { savePos(true); if (V['loop-file'] && V['loop-file'] !== 'no') return; if (cur.kind !== 'url' && S.general.autoNext && nextIndex(1) >= 0) { const l = names.label(nameOf(queue[nextIndex(1)])); push('next', { title: l.title, sub: l.sub, in: 6 }); clearTimeout(play.t); play.t = setTimeout(() => { if (V['eof-reached']) step(1) }, 6000) } else push('ended') }
 function stop () { savePos(); flushLoaded(); clearTimeout(play.t); cur.path = cur.src = null; mpv.cmd('stop').catch(() => {}); if (win.isFullScreen()) win.setFullScreen(false); win.setProgressBar(-1); win.setTitle('Penumbra'); if (hdrForced && S.picture.autoWindowsHdr) windowsHdr(false, true); if (S.torrent.stopAfter) tor('stopSeeds'); setLook('film'); push('stopped') }
 
 // ---------- anime: its own look, the original sound ----------
@@ -352,8 +359,11 @@ function tor (t, m = {}) {
 }
 let torList = []; const torDir = () => S.torrent.dir || path.join(app.getPath('downloads'), 'Penumbra')
 const torState = path.join(DATA, 'torrents')
-async function torrentAdd (src) { return tor('add', { src, dir: torDir(), up: S.torrent.upKBps, state: torState }) }
-async function torrentPlay (hash, i, info, src) { const h = S.general.resume && Object.values(store.h).find(x => x.torrent && x.torrent.hash === hash && x.torrent.i === i); const r = await tor('play', { hash, i, at: h && h.dur && h.pos > 30 ? h.pos / h.dur : 0, helper: WIN && fs.existsSync(HDRCTL) ? HDRCTL : null }); torDone = false; queue = [r.url]; await play(r.url, { kind: 'torrent', name: r.name, disk: r.disk, torrent: { hash, i, src }, key: r.url }); return r }
+const torInfo = new Map(); const histQ = p => { const t = torOf(p); return t ? Object.values(store.h).find(x => x.torrent && x.torrent.hash === t.hash && x.torrent.i === t.i) : histOf(p) }
+async function torrentAdd (src) { const i = await tor('add', { src, dir: torDir(), up: S.torrent.upKBps, state: torState }); torInfo.set(i.hash, { ...i, src }); return i }
+async function torrentPlay (hash, i, info, src) { const h = S.general.resume && Object.values(store.h).find(x => x.torrent && x.torrent.hash === hash && x.torrent.i === i); const r = await tor('play', { hash, i, at: h && h.dur && h.pos > 30 ? h.pos / h.dur : 0, helper: WIN && fs.existsSync(HDRCTL) ? HDRCTL : null }); torDone = false; aheadOf = null; const known = torInfo.get(hash); src ||= known?.src
+  queue = (known?.files || []).filter(f => f.video).sort((a, b) => names.collator.compare(a.path, b.path)).map(f => `tor:${hash}:${f.i}`); if (!queue.includes(`tor:${hash}:${i}`)) queue = [`tor:${hash}:${i}`]
+  await play(r.url, { kind: 'torrent', name: r.name, disk: r.disk, torrent: { hash, i, src }, key: r.url }); return r }
 
 // ---------- thumbnails ----------
 const id = (p, st) => crypto.createHash('sha1').update(p + '|' + st.size + '|' + Math.round(st.mtimeMs)).digest('hex')
@@ -421,7 +431,7 @@ cast.on('done', async (why, s) => {
   else if (s.pos > 5) mpv.cmd('seek', s.pos, 'absolute').catch(() => {})
 })
 // The next episode opens here first, so its subtitle is found, and then goes to the TV.
-async function castNext () { const tv = castTv; push('cast', { status: 'starting', tv: tv.name, title: names.label(queue[nextIndex(1)]).title, pos: 0, dur: 0 }); cast.next = true; const old = cur.src; step(1); for (let i = 0; i < 60 && !(cur.loaded && cur.src !== old); i++) await new Promise(ok => setTimeout(ok, 250)); mpv.set('pause', true).catch(() => {}); await new Promise(ok => setTimeout(ok, 5000)); if (!cast.next) return; cast.next = false; castStart(tv.id, 0).catch(e => { push('cast', null); toast(e.message, 'warn') }) }
+async function castNext () { const tv = castTv; push('cast', { status: 'starting', tv: tv.name, title: names.label(nameOf(queue[nextIndex(1)])).title, pos: 0, dur: 0 }); cast.next = true; const old = cur.src; step(1); for (let i = 0; i < 60 && !(cur.loaded && cur.src !== old); i++) await new Promise(ok => setTimeout(ok, 250)); mpv.set('pause', true).catch(() => {}); await new Promise(ok => setTimeout(ok, 5000)); if (!cast.next) return; cast.next = false; castStart(tv.id, 0).catch(e => { push('cast', null); toast(e.message, 'warn') }) }
 async function castStart (id, at) {
   const tv = tvs.get(id); if (!tv) throw new Error('This TV is not there any more'); if (!cur.loaded) throw new Error('Open a film first'); if (cur.kind === 'url') throw new Error('Only films on this computer and torrents can go to the TV')
   let o; if (cur.kind === 'torrent') o = { url: cur.src, size: await mpv.get('file-size'), name: path.basename(cur.disk || cur.path) }; else { const st = await fsp.stat(cur.src); if (!st.isFile()) throw new Error('Disc folders cannot go to the TV, only video files'); o = { file: cur.src, size: st.size, name: path.basename(cur.src) } }
@@ -446,7 +456,7 @@ const API = {
   compare: on => { if (on) { const k = S.picture; const c = { ...S, picture: { ...k, vibrance: 0, saturation: 0, contrast: 0, brightness: 0, gamma: 0, blackLevel: 0, sharpness: 0, enhance: k.enhance === 'rtx' ? 'rtx' : 'off', denoise: false, contrastRecovery: 0, exposure: 1 } }; const { vf, hwdec, ...r } = pic.build(c, ctx(), SHADERS).props; setProps(r) } else applyPicture() },
   resetSection: s => { store.reset(s); applyPicture(); applySubs(); applyAudio(); return S },
   importMpv: async () => { const r = importMpv(path.join(app.getPath('appData'), 'mpv', 'mpv.conf'), S); store.save(); applyPicture(); applySubs(); return { settings: S, count: r ? r.length : 0, found: !!r } },
-  open: (l, o) => open(l, o), openUrl: u => open(u.trim()), list, places, recent, thumb: thumbFor, seekThumb: t => seekThumb.at(t), queue: () => queue.map(p => ({ path: p, ...names.label(p), hist: histOf(p) })), jump: p => play(p), step, stop,
+  open: (l, o) => open(l, o), openUrl: u => open(u.trim()), list, places, recent, thumb: thumbFor, seekThumb: t => seekThumb.at(t), queue: () => queue.map(p => ({ path: p, ...names.label(nameOf(p)), hist: histQ(p), on: queue.indexOf(p) === nextIndex(0) })), jump: p => playQ(p), step, stop,
   replay: async h => { if (h.torrent && (!h.thumb || h.torrent.src)) { const i = await torrentAdd(h.torrent.src || h.torrent.hash); return torrentPlay(i.hash, h.torrent.i, i, h.torrent.src) } return open(h.path) },
   torrentWarm: () => tor('warm', { state: torState, up: S.torrent.upKBps }),
   forget: k => { const t = store.h[k]?.torrent; if (t && !torList.some(x => x.hash === t.hash)) tor('forget', { hash: t.hash, state: torState }).catch(() => {}); delete store.h[k]; store.saveHistory(); return recent() }, clearHistory: () => { store.h = {}; fs.rmSync(path.join(DATA, 'sounds'), { recursive: true, force: true }); if (!torList.length) fs.rmSync(torState, { recursive: true, force: true }); store.saveHistory() }, markSeen: (p, v) => { store.h[p] = { ...(store.h[p] || { path: p, title: names.label(p).title, sub: names.label(p).sub, dur: 0 }), seen: v, pos: 0, when: store.h[p]?.when || 0 }; store.saveHistory() },

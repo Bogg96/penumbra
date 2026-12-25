@@ -45,6 +45,8 @@ const H = {
     const f = t.files[m.i]; fast.first(t, f, m.at || 0); sel.set(t.infoHash, m.i); if (t.paused) t.resume()
     return { url: `http://127.0.0.1:${port}${f.streamURL}`, disk: path.join(t.path, f.path), name: f.name, length: f.length, subs: t.files.filter(x => /\.(srt|ass|ssa|vtt)$/i.test(x.name)).map(x => path.join(t.path, x.path)) }
   },
+  // The next episode, once the one that plays is complete.
+  async ahead (m) { const t = await client?.get(m.hash); const f = t?.files[m.i]; if (!f || f.progress >= 1) return; await fast.sparse(t, f, m.helper); f.select(0) },
   // Joins the network before a link is pasted, so that it is ready when one is.
   async warm (m) { await up(m) },
   async forget (m) { fast.forget(m.state, m.hash) },

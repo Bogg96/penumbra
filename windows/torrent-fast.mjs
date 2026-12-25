@@ -37,6 +37,7 @@ export function first (t, f, at) {
   const a = f._startPiece; const z = f._endPiece; const n = Math.max(1, Math.ceil((2 << 20) / t.pieceLength)); const want = [[a, Math.min(z, a + n - 1)], [Math.max(a, z - n + 1), z]]
   if (at > 0.005 && at < 0.98) { const c = Math.min(z, a + Math.floor((z - a) * at)); want.push([Math.max(a, c - n), Math.min(z, c + n)]) }
   // Marked as the player's own requests, because the engine would merge ordinary ones into the whole film and lose the order.
+  for (const [x, y] of t._ours || []) t._deselect(x, y, true); t._waiting?.clear(); t._ours = want // what an earlier episode was still waiting for
   f.select(0); want.forEach(([x, y], i) => { t._select(x, y, 9 - i, null, true); wait(t, x, y) }); clearInterval(t._rush); t._rush = setInterval(() => rush(t), 250); t.once('close', () => clearInterval(t._rush))
 }
 

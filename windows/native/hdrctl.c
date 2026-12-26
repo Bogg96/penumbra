@@ -5,6 +5,7 @@
 #define INITGUID
 #include <windows.h>
 #include <dxgi1_6.h>
+#include <shobjidl.h>
 #include <stdio.h>
 #include <stdlib.h>
 typedef struct { DISPLAYCONFIG_DEVICE_INFO_HEADER h; UINT32 value; UINT32 enc; UINT32 bits; } ACI;             /* type 9  */
@@ -34,6 +35,12 @@ int main(int argc, char **argv) {
         int n = 0; LPWSTR *a = CommandLineToArgvW(GetCommandLineW(), &n); DWORD got = 0; if (!a || n < 3) return 1;
         HANDLE f = CreateFileW(a[2], GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL); if (f == INVALID_HANDLE_VALUE) return 2;
         BOOL ok = DeviceIoControl(f, 0x900C4 /* FSCTL_SET_SPARSE */, NULL, 0, NULL, 0, &got, NULL); CloseHandle(f); return ok ? 0 : 3;
+    }
+    if (!strcmp(op, "full") && argc > 3) { /* tells the taskbar to stay behind this window while it is the active one: full <hwnd> 1|0 */
+        HWND u = (HWND)(ULONG_PTR)strtoull(argv[2], NULL, 10); ITaskbarList2 *t = NULL; HRESULT r = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        if (SUCCEEDED(r)) r = CoCreateInstance(&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskbarList2, (void **)&t);
+        if (SUCCEEDED(r)) { ITaskbarList2_HrInit(t); r = ITaskbarList2_MarkFullscreenWindow(t, u, atoi(argv[3])); ITaskbarList2_Release(t); }
+        printf("{\"ok\":%s}\n", SUCCEEDED(r) ? "true" : "false"); return 0;
     }
     HWND w = argc > 2 ? (HWND)(ULONG_PTR)strtoull(argv[2], NULL, 10) : NULL;
     if (!strcmp(op, "tree")) { /* diagnosis: every window inside ours, topmost first */

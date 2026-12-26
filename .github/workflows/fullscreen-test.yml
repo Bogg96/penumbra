@@ -2,18 +2,22 @@ name: Try full screen on Windows
 on: { workflow_dispatch: {}, push: { branches: [tv-test] } }
 permissions: { contents: read }
 jobs:
-  released:
+  desktop:
     runs-on: windows-latest
+    strategy: { fail-fast: false, matrix: { version: [released, now] } }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - shell: bash
         run: |
           curl -fsSL -o film.mp4 https://raw.githubusercontent.com/mediaelement/mediaelement-files/master/big_buck_bunny.mp4
           curl -fsSL -o Setup.exe https://github.com/Bogg96/penumbra/releases/download/v1.2.2/Penumbra-Setup.exe
+          gcc -O2 -s -o hdrctl.exe windows/native/hdrctl.c -ldxgi -ldxguid -luser32 -lgdi32 -lshell32 -lole32
       - shell: pwsh
         run: |
           Start-Process -Wait .\Setup.exe -ArgumentList /S
-          node tools/fullscreen-test.mjs "$env:LOCALAPPDATA\Programs\Penumbra\Penumbra.exe" "$PWD\film.mp4" shots
+          $p = "$env:LOCALAPPDATA\Programs\Penumbra"
+          if ('${{ matrix.version }}' -eq 'now') { Copy-Item windows\*.js, windows\*.mjs, windows\*.cjs "$p\resources\app" -Force; Copy-Item windows\ui\* "$p\resources\app\ui" -Recurse -Force; Copy-Item hdrctl.exe "$p\resources\bin\hdrctl.exe" -Force }
+          node tools/fullscreen-test.mjs "$p\Penumbra.exe" "$PWD\film.mp4" shots
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: fullscreen, path: shots }
+        with: { name: "fullscreen-${{ matrix.version }}", path: shots }

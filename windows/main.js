@@ -25,7 +25,7 @@ const cur = { path: null, src: null, kind: null, title: '', loaded: false }
 let queue = []; let display = { on: null, supported: false }; let parked = false; let quitting = false; let hdrForced = false; let mini = null
 
 // ---------- windows ----------
-function hwnd () { const b = win.getNativeWindowHandle(); return b.length >= 8 ? b.readBigUInt64LE(0).toString() : String(b.readUInt32LE(0)) }
+function hwnd (w = win) { const b = w.getNativeWindowHandle(); return b.length >= 8 ? b.readBigUInt64LE(0).toString() : String(b.readUInt32LE(0)) }
 function createWindows () {
   const w = S.window || {}; const wa = screen.getPrimaryDisplay().workArea
   let b = w.bounds && screen.getAllDisplays().some(d => { const a = d.workArea; return w.bounds.x < a.x + a.width - 80 && w.bounds.x + w.bounds.width > a.x + 80 && w.bounds.y >= a.y - 10 && w.bounds.y < a.y + a.height - 60 }) ? w.bounds : null
@@ -40,12 +40,18 @@ function createWindows () {
   const again = () => { sync(); clearTimeout(again.t); again.t = setTimeout(() => { sync(); fit(); remember(); if (pending.outW !== outSize().w) applyPicture() }, 120) }
   for (const e of ['move', 'resize', 'moved', 'resized', 'maximize', 'unmaximize', 'restore', 'show']) win.on(e, again)
   for (const e of ['restore', 'show', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(e, () => fitSoon(e))
-  win.on('enter-full-screen', () => { again(); push('fullscreen', true) }); win.on('leave-full-screen', () => { unpark(); again(); push('fullscreen', false) })
+  win.on('enter-full-screen', () => { again(); front(true); push('fullscreen', true) }); win.on('leave-full-screen', () => { front(false); unpark(); again(); push('fullscreen', false) })
+  ui.on('focus', () => { refill(); setTimeout(refill, 80) })
   win.on('focus', () => { if (!parked) setImmediate(() => { if (!ui.isDestroyed()) ui.focus() }) }); win.on('blur', () => {})
   win.on('close', () => shutdown()); ui.on('close', e => { if (!quitting) { e.preventDefault(); shutdown() } })
   screen.on('display-metrics-changed', () => { again(); setTimeout(readDisplay, 800) })
 }
 function sync () { if (!win || win.isDestroyed() || ui.isDestroyed()) return; if (parked) return; const b = win.getContentBounds(); const o = ui.getBounds(); if (b.width && (b.x !== o.x || b.y !== o.y || b.width !== o.width || b.height !== o.height)) ui.setBounds(b) }
+// Chromium thinks another program came to the front when the buttons window gets the keyboard: it makes the picture window one
+// pixel smaller and tells Windows that it is no longer full screen, so the taskbar comes over it. The buttons window is the
+// active one, so that is the one Windows has to know as full screen, and the pixel is given back.
+let fronts = Promise.resolve(); const front = on => { if (WIN) fronts = fronts.then(() => new Promise(ok => ui.isDestroyed() ? ok() : execFile(HDRCTL, ['full', hwnd(ui), on ? '1' : '0'], { windowsHide: true, timeout: 5000 }, e => { if (e) log('taskbar', e.message); ok() }))) }
+function refill () { if (!WIN || quitting || win.isDestroyed() || !win.isFullScreen()) return; const b = screen.getDisplayMatching(win.getBounds()).bounds; win.setBounds({ ...b, height: b.height + 8 }); sync() }
 function remember () { if (mini || win.isDestroyed()) return; const full = win.isFullScreen(); if (!full) { S.window = { max: win.isMaximized(), bounds: win.isMaximized() ? S.window?.bounds || win.getNormalBounds() : win.getBounds() }; store.save() } }
 const outSize = () => { const b = win.getContentBounds(); const k = screen.getDisplayMatching(b).scaleFactor; return { w: Math.round(b.width * k), h: Math.round(b.height * k) } }
 // While a film plays full screen and nobody touches anything, the interface window leaves the screen,

@@ -14,11 +14,15 @@ public class W {
   public static string List() { SetProcessDPIAware(); var o = new StringBuilder(); o.Append("screen " + GetSystemMetrics(0) + "x" + GetSystemMetrics(1) + "\n"); for (var h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2)) { if (!IsWindowVisible(h)) continue; R r; GetWindowRect(h, out r); if (r.r - r.l < 40 || r.b - r.t < 20) continue; int ex = GetWindowLong(h, -20); o.Append((h == GetForegroundWindow() ? "* " : "  ") + C(h) + " | " + T(h) + " | " + r.l + "," + r.t + " " + (r.r - r.l) + "x" + (r.b - r.t) + ((ex & 8) != 0 ? " topmost" : "") + ((ex & 0x80) != 0 ? " tool" : "") + "\n"); } return o.ToString(); }
   public static void To(string what) { for (var h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2)) if (IsWindowVisible(h) && (GetWindowLong(h, -20) & 0x80) == 0 && T(h).Contains(what) && C(h) != "Shell_TrayWnd") { SwitchToThisWindow(h, true); return; } Console.WriteLine("not found " + what); }
   public static void AltTab() { keybd_event(0x12, 0, 0, UIntPtr.Zero); Thread.Sleep(80); keybd_event(9, 0, 0, UIntPtr.Zero); Thread.Sleep(60); keybd_event(9, 0, 2, UIntPtr.Zero); Thread.Sleep(400); keybd_event(0x12, 0, 2, UIntPtr.Zero); }
-  public static void Key(byte k) { keybd_event(k, 0, 0, UIntPtr.Zero); Thread.Sleep(50); keybd_event(k, 0, 2, UIntPtr.Zero); }
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint c, uint t); [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, UIntPtr e); [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  public struct CI { public int size, flags; public IntPtr cur; public int x, y; } [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CI c);
+  public static void Key(byte k) { byte s = (byte)MapVirtualKey(k, 0); keybd_event(k, s, 0, UIntPtr.Zero); Thread.Sleep(50); keybd_event(k, s, 2, UIntPtr.Zero); }
+  public static void Mouse(string p) { var a = p.Split(','); SetProcessDPIAware(); SetCursorPos(int.Parse(a[0]) - 6, int.Parse(a[1])); Thread.Sleep(60); for (int i = 0; i < 3; i++) { mouse_event(1, 2, 0, 0, UIntPtr.Zero); Thread.Sleep(60); } }
+  public static string Cursor() { var c = new CI(); c.size = Marshal.SizeOf(typeof(CI)); GetCursorInfo(ref c); return (c.flags == 1 && c.cur != IntPtr.Zero ? "shown" : "hidden") + " " + c.flags + " " + c.cur + " " + c.x + "," + c.y; }
   public static void Shot(string f) { SetProcessDPIAware(); using (var b = new Bitmap(GetSystemMetrics(0), GetSystemMetrics(1))) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, b.Size); b.Save(f); } }
 }
 '@
-if ($op -eq 'list') { [W]::List() } elseif ($op -eq 'to') { [W]::To($arg) } elseif ($op -eq 'alttab') { [W]::AltTab() } elseif ($op -eq 'key') { [W]::Key([byte]$arg) } elseif ($op -eq 'shot') { [W]::Shot($arg) }`)
+if ($op -eq 'list') { [W]::List() } elseif ($op -eq 'to') { [W]::To($arg) } elseif ($op -eq 'alttab') { [W]::AltTab() } elseif ($op -eq 'key') { [W]::Key([byte]$arg) } elseif ($op -eq 'mouse') { [W]::Mouse($arg) } elseif ($op -eq 'cursor') { [W]::Cursor() } elseif ($op -eq 'shot') { [W]::Shot($arg) }`)
 const win = (op, arg = '') => { try { return execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS, op, String(arg)], { encoding: 'utf8' }) } catch (e) { return 'ERR ' + e.message } }
 let n = 0
 async function look (name, want) { // want: 'behind' or 'front'
@@ -31,12 +35,18 @@ spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await wait(4)
 const p = spawn(exe, ['--remote-debugging-port=9444', '--disable-gpu', film], { detached: true, stdio: 'ignore', env: { ...process.env, PENUMBRA_LOG: path.resolve(out, 'penumbra.log'), PENUMBRA_ARGS: '--ao=null' } }); p.unref(); await wait(20)
 const page = (await (await fetch('http://127.0.0.1:9444/json')).json()).find(x => x.type === 'page'); const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no }); let id = 0
 const js = e => new Promise(ok => { const i = ++id; const h = m => { const d = JSON.parse(m.data); if (d.id === i) { ws.removeEventListener('message', h); ok(d.result?.result?.value) } }; ws.addEventListener('message', h); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression: e, awaitPromise: true, returnByValue: true } })) })
-await look('in a window', null)
+await js("api.call('cmd', 'set', 'loop-file', 'inf')"); await js("api.call('cmd', 'set', 'pause', 'no')"); await look('in a window', null)
+async function pointer (name, at, before) { // the pointer shows when it moves and goes after three seconds
+  if (before) await before(); win('mouse', at); const a = win('cursor').trim(); await wait(5); const b = win('cursor').trim(); const ok = a.startsWith('shown') && b.startsWith('hidden'); if (!ok) bad++; console.log(`${ok ? 'ok   ' : 'WRONG'} pointer ${name}: ${a} -> ${b}`)
+}
+const pause = v => () => js(`api.call('cmd', 'set', 'pause', '${v}')`); const box = win('list').match(/film - Penumbra \| (-?\d+),(-?\d+) (\d+)x(\d+)/).slice(1).map(Number)
+await pointer('over the picture, in a window', [box[0] + box[2] / 2 | 0, box[1] + box[3] / 2 | 0].join()); await pointer('over the buttons, in a window', [box[0] + 60, box[1] + box[3] - 30].join())
 win('key', 0x46); await wait(3); await look('full screen with F', 'behind')
 for (const how of ['alttab', 'switch', 'alttab again after hiding the buttons']) {
-  if (how === 'switch') win('to', 'Notepad'); else win('alttab'); await wait(2); await look(how + ', in the other program', null)
+  if (how === 'switch') win('to', 'Notepad'); else win('alttab'); await wait(2); await look(how + ', in the other program', 'front')
   if (how === 'switch') win('to', 'Penumbra'); else win('alttab'); await wait(0.3); await look(how + ', back at once', 'behind'); await wait(2); await look(how + ', back', 'behind'); if (how === 'switch') { await wait(8); await look('buttons hidden', 'behind') }
 }
-win('key', 0x46); await wait(3); await look('left full screen', 'front')
+await pointer('over the picture, full screen', '500,400'); await wait(3); await look('pointer hidden', 'behind'); await pointer('over the buttons, full screen', '300,740'); await pointer('over the title, full screen', '300,40'); await pointer('paused, full screen', '500,400', pause('yes')); await pause('no')()
+win('mouse', '500,380'); await wait(1); win('key', 0x46); await wait(3); await look('left full screen', 'front')
 await js('1'); try { execFileSync('taskkill', ['/F', '/T', '/PID', String(p.pid)]) } catch {}
 console.log(bad ? bad + ' wrong' : 'all right'); process.exit(bad ? 1 : 0)

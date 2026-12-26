@@ -41,16 +41,16 @@ function createWindows () {
   for (const e of ['move', 'resize', 'moved', 'resized', 'maximize', 'unmaximize', 'restore', 'show']) win.on(e, again)
   for (const e of ['restore', 'show', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(e, () => fitSoon(e))
   win.on('enter-full-screen', () => { again(); front(true); push('fullscreen', true) }); win.on('leave-full-screen', () => { front(false); unpark(); again(); push('fullscreen', false) })
-  ui.on('focus', () => { refill(); setTimeout(refill, 80) })
-  win.on('focus', () => { if (!parked) setImmediate(() => { if (!ui.isDestroyed()) ui.focus() }) }); win.on('blur', () => {})
+  ui.on('focus', () => { unpark(); if (!win.isFullScreen()) return; refill(); setTimeout(() => { refill(); if (win.isFullScreen()) front(true) }, 80) })
+  win.on('focus', () => { setImmediate(() => { if (!ui.isDestroyed()) ui.focus() }) }); win.on('blur', () => {})
   win.on('close', () => shutdown()); ui.on('close', e => { if (!quitting) { e.preventDefault(); shutdown() } })
   screen.on('display-metrics-changed', () => { again(); setTimeout(readDisplay, 800) })
 }
 function sync () { if (!win || win.isDestroyed() || ui.isDestroyed()) return; if (parked) return; const b = win.getContentBounds(); const o = ui.getBounds(); if (b.width && (b.x !== o.x || b.y !== o.y || b.width !== o.width || b.height !== o.height)) ui.setBounds(b) }
 // Chromium thinks another program came to the front when the buttons window gets the keyboard: it makes the picture window one
 // pixel smaller and tells Windows that it is no longer full screen, so the taskbar comes over it. The buttons window is the
-// active one, so that is the one Windows has to know as full screen, and the pixel is given back.
-let fronts = Promise.resolve(); const front = on => { if (WIN) fronts = fronts.then(() => new Promise(ok => ui.isDestroyed() ? ok() : execFile(HDRCTL, ['full', hwnd(ui), on ? '1' : '0'], { windowsHide: true, timeout: 5000 }, e => { if (e) log('taskbar', e.message); ok() }))) }
+// active one, so Windows has to know both as full screen, it has to be on the screen when it becomes active, and the pixel is given back.
+let fronts = Promise.resolve(); const front = on => { if (WIN) fronts = fronts.then(() => new Promise(ok => ui.isDestroyed() ? ok() : execFile(HDRCTL, ['full', on ? '1' : '0', hwnd(ui), hwnd()], { windowsHide: true, timeout: 5000 }, e => { if (e) log('taskbar', e.message); ok() }))) }
 function refill () { if (!WIN || quitting || win.isDestroyed() || !win.isFullScreen()) return; const b = screen.getDisplayMatching(win.getBounds()).bounds; win.setBounds({ ...b, height: b.height + 8 }); sync() }
 function remember () { if (mini || win.isDestroyed()) return; const full = win.isFullScreen(); if (!full) { S.window = { max: win.isMaximized(), bounds: win.isMaximized() ? S.window?.bounds || win.getNormalBounds() : win.getBounds() }; store.save() } }
 const outSize = () => { const b = win.getContentBounds(); const k = screen.getDisplayMatching(b).scaleFactor; return { w: Math.round(b.width * k), h: Math.round(b.height * k) } }

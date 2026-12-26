@@ -33,7 +33,7 @@ async function look (name, want) { // want: 'behind' or 'front'
   const t = win('list'); const f = String(++n).padStart(2, '0') + '-' + name.replace(/\W+/g, '-'); win('shot', path.resolve(out, f + '.png')); fs.writeFileSync(path.join(out, f + '.txt'), t); const l = t.split(/\r?\n/)
   const tray = l.findIndex(x => /Shell_TrayWnd/.test(x)); const mine = l.map((x, i) => /Chrome_WidgetWin.*\| .*Penumbra/.test(x) ? i : -1).filter(i => i > 0); const [, W, H] = /screen (\d+)x(\d+)/.exec(t) || []; const whole = mine.filter(i => l[i].includes(`| 0,0 ${W}x${H}`)).length
   const state = tray < 0 ? 'hidden' : tray > Math.min(...mine) ? 'behind' : 'front'; const ok = !want || (want === 'behind' ? state !== 'front' && whole >= 1 : state === 'front'); if (!ok) bad++
-  say(`${ok ? 'ok   ' : 'WRONG'} ${name}: taskbar ${state}, ${whole} of ${mine.length} Penumbra windows fill the screen`); if (!ok || !want) say(l.slice(0, 9).map(x => '        ' + x).join('\n'))
+  say(`${ok ? 'ok   ' : 'WRONG'} ${name}: taskbar ${state}, ${whole} of ${mine.length} Penumbra windows fill the screen`); if (!ok) say(l.slice(0, 9).map(x => '        ' + x).join('\n'))
 }
 spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await wait(4)
 const p = spawn(exe, ['--remote-debugging-port=9444', '--disable-gpu', film], { detached: true, stdio: 'ignore', env: { ...process.env, PENUMBRA_LOG: path.resolve(out, 'penumbra.log'), PENUMBRA_ARGS: '--ao=null --speed=0.1 --profile=fast' } }); p.unref(); await wait(20)

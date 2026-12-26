@@ -4,7 +4,8 @@ import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:f
 const [exe, film, out] = process.argv.slice(2); fs.mkdirSync(out, { recursive: true }); const wait = s => new Promise(r => setTimeout(r, s * 1000)); let bad = 0
 const say = t => { console.log(t); fs.appendFileSync(path.join(out, 'result.txt'), t + '\n') }; const done = c => { try { execFileSync('taskkill', ['/F', '/IM', 'Penumbra.exe'], { timeout: 10000 }) } catch {} process.exit(c) }; setTimeout(() => { say('stopped: took too long'); done(2) }, 420000)
 const PS = path.join(out, 'win.ps1'); fs.writeFileSync(PS, String.raw`param($op, $arg)
-Add-Type -ReferencedAssemblies System.Drawing,System.Windows.Forms @'
+$dll = Join-Path $PSScriptRoot 'w.dll'
+if ($op -eq 'make') { Add-Type -OutputAssembly $dll -ReferencedAssemblies System.Drawing,System.Windows.Forms @'
 using System; using System.Text; using System.Drawing; using System.Runtime.InteropServices; using System.Threading;
 public class W {
   public struct R { public int l, t, r, b; }
@@ -23,9 +24,11 @@ public class W {
   public static void Shot(string f) { SetProcessDPIAware(); using (var b = new Bitmap(GetSystemMetrics(0), GetSystemMetrics(1))) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, b.Size); b.Save(f); } }
 }
 '@
+exit }
+Add-Type -Path $dll
 if ($op -eq 'list') { [W]::List() } elseif ($op -eq 'to') { [W]::To($arg) } elseif ($op -eq 'alttab') { [W]::AltTab() } elseif ($op -eq 'key') { [W]::Key([byte]$arg) } elseif ($op -eq 'mouse') { [W]::Mouse($arg) } elseif ($op -eq 'cursor') { [W]::Cursor() } elseif ($op -eq 'shot') { [W]::Shot($arg) }`)
 const win = (op, arg = '') => { try { return execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS, op, String(arg)], { encoding: 'utf8', timeout: 30000 }) } catch (e) { return 'ERR ' + e.message } }
-let n = 0
+const made = win('make'); if (made.trim()) say(made); let n = 0
 async function look (name, want) { // want: 'behind' or 'front'
   const t = win('list'); const f = String(++n).padStart(2, '0') + '-' + name.replace(/\W+/g, '-'); win('shot', path.resolve(out, f + '.png')); fs.writeFileSync(path.join(out, f + '.txt'), t); const l = t.split(/\r?\n/)
   const tray = l.findIndex(x => /Shell_TrayWnd/.test(x)); const mine = l.map((x, i) => /Chrome_WidgetWin.*\| .*Penumbra/.test(x) ? i : -1).filter(i => i > 0); const [, W, H] = /screen (\d+)x(\d+)/.exec(t) || []; const whole = mine.filter(i => l[i].includes(`| 0,0 ${W}x${H}`)).length
@@ -33,10 +36,11 @@ async function look (name, want) { // want: 'behind' or 'front'
   say(`${ok ? 'ok   ' : 'WRONG'} ${name}: taskbar ${state}, ${whole} of ${mine.length} Penumbra windows fill the screen`); if (!ok || !want) say(l.slice(0, 9).map(x => '        ' + x).join('\n'))
 }
 spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await wait(4)
-const p = spawn(exe, ['--remote-debugging-port=9444', '--disable-gpu', film], { detached: true, stdio: 'ignore', env: { ...process.env, PENUMBRA_LOG: path.resolve(out, 'penumbra.log'), PENUMBRA_ARGS: '--ao=null' } }); p.unref(); await wait(20)
+const p = spawn(exe, ['--remote-debugging-port=9444', '--disable-gpu', film], { detached: true, stdio: 'ignore', env: { ...process.env, PENUMBRA_LOG: path.resolve(out, 'penumbra.log'), PENUMBRA_ARGS: '--ao=null --speed=0.1 --profile=fast' } }); p.unref(); await wait(20)
 const page = (await (await fetch('http://127.0.0.1:9444/json')).json()).find(x => x.type === 'page'); const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no }); let id = 0
 const js = e => new Promise(ok => { setTimeout(ok, 8000); const i = ++id; const h = m => { const d = JSON.parse(m.data); if (d.id === i) { ws.removeEventListener('message', h); ok(d.result?.result?.value) } }; ws.addEventListener('message', h); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression: e, awaitPromise: true, returnByValue: true } })) })
-await js("api.call('cmd', 'set', 'loop-file', 'inf')"); await js("api.call('cmd', 'set', 'pause', 'no')"); await look('in a window', null)
+await js("api.call('cmd', 'set', 'speed', '0.1')"); // no graphics card there: at full speed the picture takes the whole processor
+ await js("api.call('cmd', 'set', 'pause', 'no')"); await look('in a window', null)
 async function pointer (name, at, before) { // the pointer shows when it moves and goes after three seconds
   if (before) await before(); win('mouse', at); const a = win('cursor').trim(); await wait(5); const b = win('cursor').trim(); const ok = a.startsWith('shown') && b.startsWith('hidden'); if (!ok) bad++; say(`${ok ? 'ok   ' : 'WRONG'} pointer ${name}: ${a} -> ${b}`)
 }

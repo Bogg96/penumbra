@@ -1,5 +1,9 @@
 # What is new
 
+## 1.2.3
+- Full screen: the Windows taskbar no longer covers the picture after switching to another program and back.
+- The mouse pointer hides by itself after 3 seconds without moving, also over the buttons and while paused. In full screen it used to come back.
+
 ## 1.2.2
 - Black bars, "Follow every scene": dark scenes no longer make the picture zoom in and out. It now changes only when the film really changes its shape, as IMAX films do.
 - "Remove" uses the same new check, so it is no longer misled by dark scenes either.

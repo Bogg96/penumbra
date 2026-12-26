@@ -37,7 +37,9 @@ int main(int argc, char **argv) {
         BOOL ok = DeviceIoControl(f, 0x900C4 /* FSCTL_SET_SPARSE */, NULL, 0, NULL, 0, &got, NULL); CloseHandle(f); return ok ? 0 : 3;
     }
     if (!strcmp(op, "still") && argc > 2) { /* keeps the resting pointer hidden: windows that change under it bring the arrow back, and the engine hides it only when the mouse reports something */
-        HWND w = (HWND)(ULONG_PTR)strtoull(argv[2], NULL, 10); POINT a, b; int tries = 0; SetProcessDPIAware(); GetCursorPos(&a); puts("ready"); fflush(stdout);
+        HWND w = (HWND)(ULONG_PTR)strtoull(argv[2], NULL, 10), v = FindWindowExW(w, NULL, L"mpv", NULL); POINT a, b; int tries = 0;
+        if (v) EnableWindow(v, TRUE); /* the engine switches its window off for the mouse, and then the window behind it, Chromium's, shows the arrow */
+        SetProcessDPIAware(); GetCursorPos(&a); puts("ready"); fflush(stdout);
         for (int i = 0; IsWindow(w); i++, Sleep(i < 120 ? 5 : 100)) {
             CURSORINFO c = {sizeof c}; if (!GetCursorPos(&b) || abs(a.x - b.x) + abs(a.y - b.y) > 2) break; /* somebody moves it */
             if (!GetCursorInfo(&c) || !(c.flags & CURSOR_SHOWING) || !c.hCursor) { tries = 0; continue; }

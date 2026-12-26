@@ -2,6 +2,7 @@
 // taskbar stays behind Penumbra in full screen after switching to another program and back, and that it returns afterwards.
 import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'
 const [exe, film, out] = process.argv.slice(2); fs.mkdirSync(out, { recursive: true }); const wait = s => new Promise(r => setTimeout(r, s * 1000)); let bad = 0
+const say = t => { console.log(t); fs.appendFileSync(path.join(out, 'result.txt'), t + '\n') }; const done = c => { try { execFileSync('taskkill', ['/F', '/IM', 'Penumbra.exe'], { timeout: 10000 }) } catch {} process.exit(c) }; setTimeout(() => { say('stopped: took too long'); done(2) }, 420000)
 const PS = path.join(out, 'win.ps1'); fs.writeFileSync(PS, String.raw`param($op, $arg)
 Add-Type -ReferencedAssemblies System.Drawing,System.Windows.Forms @'
 using System; using System.Text; using System.Drawing; using System.Runtime.InteropServices; using System.Threading;
@@ -23,21 +24,21 @@ public class W {
 }
 '@
 if ($op -eq 'list') { [W]::List() } elseif ($op -eq 'to') { [W]::To($arg) } elseif ($op -eq 'alttab') { [W]::AltTab() } elseif ($op -eq 'key') { [W]::Key([byte]$arg) } elseif ($op -eq 'mouse') { [W]::Mouse($arg) } elseif ($op -eq 'cursor') { [W]::Cursor() } elseif ($op -eq 'shot') { [W]::Shot($arg) }`)
-const win = (op, arg = '') => { try { return execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS, op, String(arg)], { encoding: 'utf8' }) } catch (e) { return 'ERR ' + e.message } }
+const win = (op, arg = '') => { try { return execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS, op, String(arg)], { encoding: 'utf8', timeout: 30000 }) } catch (e) { return 'ERR ' + e.message } }
 let n = 0
 async function look (name, want) { // want: 'behind' or 'front'
   const t = win('list'); const f = String(++n).padStart(2, '0') + '-' + name.replace(/\W+/g, '-'); win('shot', path.resolve(out, f + '.png')); fs.writeFileSync(path.join(out, f + '.txt'), t); const l = t.split(/\r?\n/)
   const tray = l.findIndex(x => /Shell_TrayWnd/.test(x)); const mine = l.map((x, i) => /Chrome_WidgetWin.*\| .*Penumbra/.test(x) ? i : -1).filter(i => i > 0); const [, W, H] = /screen (\d+)x(\d+)/.exec(t) || []; const whole = mine.filter(i => l[i].includes(`| 0,0 ${W}x${H}`)).length
   const state = tray < 0 ? 'hidden' : tray > Math.min(...mine) ? 'behind' : 'front'; const ok = !want || (want === 'behind' ? state !== 'front' && whole >= 1 : state === 'front'); if (!ok) bad++
-  console.log(`${ok ? 'ok   ' : 'WRONG'} ${name}: taskbar ${state}, ${whole} of ${mine.length} Penumbra windows fill the screen`); if (!ok || !want) console.log(l.slice(0, 9).map(x => '        ' + x).join('\n'))
+  say(`${ok ? 'ok   ' : 'WRONG'} ${name}: taskbar ${state}, ${whole} of ${mine.length} Penumbra windows fill the screen`); if (!ok || !want) say(l.slice(0, 9).map(x => '        ' + x).join('\n'))
 }
 spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await wait(4)
 const p = spawn(exe, ['--remote-debugging-port=9444', '--disable-gpu', film], { detached: true, stdio: 'ignore', env: { ...process.env, PENUMBRA_LOG: path.resolve(out, 'penumbra.log'), PENUMBRA_ARGS: '--ao=null' } }); p.unref(); await wait(20)
 const page = (await (await fetch('http://127.0.0.1:9444/json')).json()).find(x => x.type === 'page'); const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no }); let id = 0
-const js = e => new Promise(ok => { const i = ++id; const h = m => { const d = JSON.parse(m.data); if (d.id === i) { ws.removeEventListener('message', h); ok(d.result?.result?.value) } }; ws.addEventListener('message', h); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression: e, awaitPromise: true, returnByValue: true } })) })
+const js = e => new Promise(ok => { setTimeout(ok, 8000); const i = ++id; const h = m => { const d = JSON.parse(m.data); if (d.id === i) { ws.removeEventListener('message', h); ok(d.result?.result?.value) } }; ws.addEventListener('message', h); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression: e, awaitPromise: true, returnByValue: true } })) })
 await js("api.call('cmd', 'set', 'loop-file', 'inf')"); await js("api.call('cmd', 'set', 'pause', 'no')"); await look('in a window', null)
 async function pointer (name, at, before) { // the pointer shows when it moves and goes after three seconds
-  if (before) await before(); win('mouse', at); const a = win('cursor').trim(); await wait(5); const b = win('cursor').trim(); const ok = a.startsWith('shown') && b.startsWith('hidden'); if (!ok) bad++; console.log(`${ok ? 'ok   ' : 'WRONG'} pointer ${name}: ${a} -> ${b}`)
+  if (before) await before(); win('mouse', at); const a = win('cursor').trim(); await wait(5); const b = win('cursor').trim(); const ok = a.startsWith('shown') && b.startsWith('hidden'); if (!ok) bad++; say(`${ok ? 'ok   ' : 'WRONG'} pointer ${name}: ${a} -> ${b}`)
 }
 const pause = v => () => js(`api.call('cmd', 'set', 'pause', '${v}')`); const box = win('list').match(/film - Penumbra \| (-?\d+),(-?\d+) (\d+)x(\d+)/).slice(1).map(Number)
 await pointer('over the picture, in a window', [box[0] + box[2] / 2 | 0, box[1] + box[3] / 2 | 0].join()); await pointer('over the buttons, in a window', [box[0] + 60, box[1] + box[3] - 30].join())
@@ -48,5 +49,4 @@ for (const how of ['alttab', 'switch', 'alttab again after hiding the buttons'])
 }
 await pointer('over the picture, full screen', '500,400'); await wait(3); await look('pointer hidden', 'behind'); await pointer('over the buttons, full screen', '300,740'); await pointer('over the title, full screen', '300,40'); await pointer('paused, full screen', '500,400', pause('yes')); await pause('no')()
 win('mouse', '500,380'); await wait(1); win('key', 0x46); await wait(3); await look('left full screen', 'front')
-await js('1'); try { execFileSync('taskkill', ['/F', '/T', '/PID', String(p.pid)]) } catch {}
-console.log(bad ? bad + ' wrong' : 'all right'); process.exit(bad ? 1 : 0)
+say(bad ? bad + ' wrong' : 'all right'); done(bad ? 1 : 0)

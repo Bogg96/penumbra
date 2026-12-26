@@ -1,6 +1,6 @@
 const { app, BaseWindow, BrowserWindow, ipcMain, dialog, shell, screen, utilityProcess, nativeTheme, powerSaveBlocker, Menu, protocol, net: enet, clipboard } = require('electron')
 const fs = require('fs'); const fsp = fs.promises; const path = require('path'); const os = require('os'); const crypto = require('crypto'); const { execFile, spawn } = require('child_process'); const { pathToFileURL } = require('url')
-const { Store, importMpv } = require('./settings'); const { Mpv } = require('./engine'); const pic = require('./picture'); const anime = require('./anime'); const films = require('./discover'); const names = require('./names'); const subs = require('./subs'); const { Updater } = require('./updater'); const { Cast, discover } = require('./cast')
+const { Store, importMpv } = require('./settings'); const { Mpv } = require('./engine'); const pic = require('./picture'); const bars = require('./bars'); const anime = require('./anime'); const films = require('./discover'); const names = require('./names'); const subs = require('./subs'); const { Updater } = require('./updater'); const { Cast, discover } = require('./cast')
 const WIN = process.platform === 'win32'
 const RES = app.isPackaged ? process.resourcesPath : __dirname
 const ENGINE = process.env.PENUMBRA_MPV || (WIN ? path.join(RES, 'engine', 'mpv.exe') : '/usr/bin/mpv')
@@ -93,7 +93,7 @@ function startEngine () {
   setTimeout(() => { crashes = 0 }, 60000).unref()
 }
 async function setProps (o) { for (const [k, v] of Object.entries(o)) { const j = JSON.stringify(v); if (applied[k] === j) continue; applied[k] = j; mpv.set(k, v).catch(e => { log('set', k, v, e.message); if (k === 'vf') { applied.vf = undefined; if (String(v).includes('d3d11vpp') && !noRtx) { noRtx = true; toast('RTX video processing is not available for this file', 'warn'); applyPicture() } } }) } }
-function ctx () { const p = V['video-params'] || {}; const o = win && !win.isDestroyed() ? outSize() : { w: 0, h: 0 }; pending.outW = o.w; return { gamma: p.gamma, primaries: p.primaries, w: p.w, h: p.h, displayHdr: display.on, outW: o.w, outH: o.h, cropDynamic: crop.dynamic, noRtx, userShaders } }
+function ctx () { const p = V['video-params'] || {}; const o = win && !win.isDestroyed() ? outSize() : { w: 0, h: 0 }; pending.outW = o.w; return { gamma: p.gamma, primaries: p.primaries, w: p.w, h: p.h, displayHdr: display.on, outW: o.w, outH: o.h, cropDynamic: crop.dynamic, bars: depth(), noRtx, userShaders } }
 function applyPicture () { if (!mpv || mpv.dead) return; const r = pic.build(S, ctx(), SHADERS); const { vf, hwdec, ...rest } = r.props; const hw = applied.hwdec !== JSON.stringify(hwdec)
   // Decoder first when a filter needs GPU frames, filter first when it goes away.
   setProps(vf ? { hwdec, vf } : { vf, hwdec }); setProps(rest); if (!S.picture.hdr !== !applyPicture.off) { applyPicture.off = !S.picture.hdr } push('picinfo', { ...r.info, hw }) }
@@ -156,7 +156,7 @@ async function play (src, o = {}) {
   const isDisc = !/^https?:/.test(src) && !path.extname(src) && fs.existsSync(path.join(src, 'BDMV'))
   const l = names.label(o.name || src); Object.assign(cur, { src, path: o.key || src, disk: o.disk || null, kind: o.kind || 'file', torrent: o.torrent || null, title: o.title || l.title, sub: l.sub, tags: l.tags, parsed: l.parsed, loaded: false, opts: o, name: o.name || path.basename(src), nosubs: o.nosubs })
   // Known before the file opens: changing the decoder a moment after the start would lose the first seconds of the picture.
-  cur.ticked = false; crop = { rect: '', dynamic: cur.kind === 'torrent' && S.frame.crop !== 'off', varied: false }; noRtx = false; applyPicture(); const h = store.h[keyOf(cur.path)]; cur.hist = h
+  cur.ticked = false; crop = { rect: '', dynamic: S.frame.crop === 'follow' || (cur.kind === 'torrent' && S.frame.crop !== 'off'), varied: false }; noRtx = false; applyPicture(); const h = store.h[keyOf(cur.path)]; cur.hist = h
   const start = o.start ?? (S.general.resume && h && h.pos > 30 ? Math.max(0, h.pos - 3) : 0)
   cur.resumed = o.start == null && start > 0 ? start : 0
   push('loading', { title: cur.title, sub: cur.sub, tags: cur.tags, path: cur.path, kind: cur.kind, queue, index: nextIndex(0) }); win.setTitle(cur.title + ' - Penumbra')
@@ -269,49 +269,40 @@ const DISCOVER = {
 
 // ---------- black bars ----------
 let probe = null; let cropT = null
-function setCrop (r) { if (crop.rect === r) return; crop.rect = r; mpv.set('video-crop', r).catch(e => log('crop', e.message)); push('crop', { rect: r, varied: crop.varied }) }
+function setCrop (r) { if (crop.rect === r) return; crop.rect = r; log('crop at', (V['time-pos'] || 0).toFixed(1), r || 'whole picture'); mpv.set('video-crop', r).catch(e => log('crop', e.message)); push('crop', { rect: r, varied: crop.varied }) }
 function fill () {
   const p = V['video-params']; if (!p || !p.w || !mpv || mpv.dead) return; const m = /^(\d+)x(\d+)/.exec(V['video-crop'] || ''); const a = m ? m[1] / m[2] * (p.par || 1) : p.aspect
   const want = S.frame.fillWide && a > 2 && a < 2.9 ? 1 : 0; const o = outSize(); const near = want && Math.abs(a / (o.w / o.h) - 1) < 0.14 ? 1 : 0
   if (applied.panscan !== String(near)) { applied.panscan = String(near); mpv.set('panscan', near).catch(() => {}) }
 }
-const parseCrop = (m, W, H) => { if (!m) return null; const g = k => +m['lavfi.cropdetect.' + k]; const w = g('w'); const h = g('h'); if (!(w > W * 0.4 && h > H * 0.4)) return null; return { w: Math.min(w, W), h: Math.min(h, H), x: Math.max(0, g('x')), y: Math.max(0, g('y')) } }
+const depth = () => { const p = V['video-params'] || {}; return { depth: bars.depthOf(p['hw-pixelformat'] || p.pixelformat), full: p.colorlevels === 'full', fps: +V['container-fps'] || 24 } }
+const barsIn = async (m, a, b, p) => { if (!p.w) return null; const [x, y] = await Promise.all([a, b].map(n => m.get('vf-metadata/' + n).catch(() => null))); return bars.read(x, y, p.w, p.h) }
 async function startCrop (my) {
   clearInterval(cropT); if (S.frame.crop === 'off') { setCrop(''); return }
-  const p = V['video-params']; const D = V.duration || 0; if (!p || !p.w || cur.kind === 'torrent') { if (p && p.w) { crop.dynamic = true; applyPicture(); follow(my) } return }
-  // Look at ten moments of the film in a second, invisible engine, so playback itself is never disturbed.
+  const p = V['video-params']; const D = V.duration || 0; if (!p || !p.w) return
+  const B = new bars.Bars(p.w, p.h, p.par); const go = () => { crop.dynamic = true; applyPicture(); follow(my, B) }
+  if (cur.kind === 'torrent') return go(); if (S.frame.crop === 'follow') go()
+  // Look at some moments of the film in a second, invisible engine, so playback itself is never disturbed.
   const pr = probe = new Mpv(ENGINE); const got = []
-  pr.start(['--no-config', '--load-scripts=no', '--ytdl=no', '--idle=no', '--vo=null', '--ao=null', '--no-audio', '--no-sub', '--pause', '--hwdec=' + (S.decode.hwdec ? 'auto-copy-safe' : 'no'), '--hr-seek=no', '--vd-lavc-skiploopfilter=all', '--cache=no', '--keep-open=always', '--start=8%', '--vf=@c:lavfi=[cropdetect=limit=26/255:round=2:reset=1]', cur.src], 'crop')
+  pr.start(['--no-config', '--load-scripts=no', '--ytdl=no', '--idle=no', '--vo=null', '--ao=null', '--no-audio', '--no-sub', '--pause', '--hwdec=' + (S.decode.hwdec ? 'auto-copy-safe' : 'no'), '--hr-seek=no', '--vd-lavc-skiploopfilter=all', '--cache=no', '--keep-open=always', '--start=5%', '--vf=' + bars.filters(['c', 'e'], depth(), true).join(','), cur.src], 'crop')
   try {
     await new Promise((ok, no) => { pr.once('ev:playback-restart', ok); pr.once('exit', () => no(new Error('probe'))); setTimeout(() => no(new Error('slow')), 15000) })
-    const at = D > 300 ? [8, 17, 26, 35, 44, 53, 62, 71, 80, 88] : [10, 50, 80]
-    for (const q of at) { if (cur.stamp !== my) return; if (q !== at[0]) { const w = new Promise(ok => { pr.once('ev:playback-restart', ok); setTimeout(ok, 4000) }); await pr.cmd('seek', q, 'absolute-percent+keyframes'); await w } for (let i = 0; i < 3; i++) await pr.cmd('frame-step').catch(() => {}); await new Promise(r => setTimeout(r, 60)); const c = parseCrop(await pr.get('vf-metadata/c').catch(() => null), p.w, p.h); if (c) got.push(c) }
+    const at = D > 300 ? Array.from({ length: 16 }, (_, i) => 5 + i * 5.6) : [10, 50, 80]
+    for (const q of at) { if (cur.stamp !== my) return; if (q !== at[0] || D <= 300) { const w = new Promise(ok => { pr.once('ev:playback-restart', ok); setTimeout(ok, 4000) }); await pr.cmd('seek', q, 'absolute-percent+keyframes'); await w } for (let i = 0; i < 3; i++) await pr.cmd('frame-step').catch(() => {}); await new Promise(r => setTimeout(r, 60)); got.push(await barsIn(pr, 'c', 'e', p)) }
   } catch (e) { log('crop probe', e.message) } finally { pr.quit(); if (probe === pr) probe = null }
-  if (cur.stamp !== my) return
-  const r = decideCrop(got, p.w, p.h); crop.varied = r.varied; log('crop', got.map(g => g.w + 'x' + g.h).join(' '), r)
-  if (S.frame.crop === 'follow' || (S.frame.crop === 'smart' && r.varied)) { crop.dynamic = true; applyPicture(); follow(my) } else setCrop(r.rect)
+  if (cur.stamp !== my || S.frame.crop === 'off') return
+  const r = B.survey(got); crop.varied = r.varied; log('crop', got.map(m => m ? SIDES.map(s => m.lo[s]).join('/') : 'black').join(' '), r.varied, JSON.stringify(B.shapes))
+  // With RTX the picture stays in the graphics card and cannot be followed, so only what is black in the whole film goes.
+  if (crop.dynamic) return; if (r.varied) go(); else setCrop(B.rect(r.bars))
 }
-function decideCrop (got, W, H) {
-  if (got.length < 2) return { rect: '', varied: false }
-  // Dark scenes report too small a picture, so trust shapes that show up more than once.
-  const near = (a, b) => Math.abs(a.w - b.w) <= 12 && Math.abs(a.h - b.h) <= 12; const groups = []
-  for (const g of got) { const e = groups.find(x => near(x[0], g)); e ? e.push(g) : groups.push([g]) }
-  const solid = groups.filter(g => g.length >= 2 || got.length <= 3).map(g => { const x = Math.min(...g.map(c => c.x)); const y = Math.min(...g.map(c => c.y)); return { n: g.length, x, y, w: Math.max(...g.map(c => c.x + c.w)) - x, h: Math.max(...g.map(c => c.y + c.h)) - y } }).sort((a, b) => b.w * b.h - a.w * a.h)
-  const big = got.reduce((a, b) => a.w * a.h >= b.w * b.h ? a : b); if (!solid.length) return { rect: rect(big, W, H), varied: false }
-  const varied = solid.length > 1 && solid.some(g => Math.abs(g.w / g.h - solid[0].w / solid[0].h) > 0.12 && g.w > W * 0.9); return { rect: rect(big.w * big.h > solid[0].w * solid[0].h ? big : solid[0], W, H), varied }
-}
-const rect = (c, W, H) => (W - c.w < 8 && H - c.h < 8) ? '' : `${c.w}x${c.h}+${c.x}+${c.y}`
-function follow (my) {
-  let same = 0; let last = null; clearInterval(cropT)
+const SIDES = ['t', 'b', 'l', 'r']
+function follow (my, B) {
+  let busy = false; clearInterval(cropT)
   cropT = setInterval(async () => {
-    if (cur.stamp !== my || !cur.loaded) return clearInterval(cropT); if (V.pause || !crop.dynamic) return
-    const p = V['video-params']; const m = parseCrop(await mpv.get('vf-metadata/crop').catch(() => null), p.w, p.h); if (!m) { same = 0; return }
-    const r = rect(m, p.w, p.h); if (last === r) same++; else { same = 0; last = r }
-    const now = /^(\d+)x(\d+)/.exec(crop.rect); const grow = !now || m.h * m.w > now[1] * now[2]
-    // A bigger picture must never be cut off, so grow at once; shrink only when it stays that way and is a real film shape.
-    const shape = m.w / m.h; const real = [1.33, 1.43, 1.66, 1.78, 1.85, 1.9, 2, 2.1, 2.2, 2.35, 2.39, 2.4, 2.55, 2.76].some(x => Math.abs(shape * (p.par || 1) / x - 1) < 0.02)
-    if (r !== crop.rect && (r === '' || (grow ? same >= 1 : same >= 6 && real))) setCrop(r)
-  }, 250)
+    if (cur.stamp !== my || !cur.loaded) return clearInterval(cropT); if (busy || V.pause || !crop.dynamic) return; if (V.seeking) return B.reset()
+    if (!String(applied.vf).includes('@crop')) return setCrop(B.rect(B.wide))
+    busy = true; try { const m = await barsIn(mpv, 'crop', 'edge', V['video-params'] || {}); if (cur.stamp === my && crop.dynamic) setCrop(B.rect(B.feed(performance.now() / 1000, m))) } finally { busy = false }
+  }, 100)
 }
 // ---------- subtitles ----------
 const LG = l => subs.lang2(l || '')

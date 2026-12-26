@@ -1,5 +1,10 @@
 # What is new
 
+## 1.2.2
+- Black bars, "Follow every scene": dark scenes no longer make the picture zoom in and out. It now changes only when the film really changes its shape, as IMAX films do.
+- "Remove" uses the same new check, so it is no longer misled by dark scenes either.
+- Subtitles inside the black bars no longer make the picture jump back and forth.
+
 ## 1.2.1
 - Updating shows a small window with a progress bar until the new version is open. Before, Penumbra closed and nothing told you when it was ready.
 - Opening Penumbra during an update no longer gives an error.

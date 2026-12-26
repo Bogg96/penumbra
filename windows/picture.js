@@ -1,6 +1,7 @@
 // Maps the settings onto mpv options. Pure function, so it can be tested on its own.
 const path = require('path')
 const A = 'Anime4K_'; const DS = [A + 'AutoDownscalePre_x2', A + 'AutoDownscalePre_x4']; const CL = A + 'Clamp_Highlights'
+const { filters } = require('./bars')
 const ENHANCE = {
   off: [],
   film: ['FSRCNNX_x2_8-0-4-1', 'adaptive-sharpen'],
@@ -54,7 +55,7 @@ function build (s, c, shaderDir) {
   }
   const dyn = c.cropDynamic && !rtx
   o.hwdec = !s.decode.hwdec ? 'no' : dyn ? 'auto-copy-safe' : rtx ? 'd3d11va' : 'auto-safe'
-  const vf = []; if (rtx) vf.push('@rtx:' + rtx); if (dyn) vf.push('@crop:lavfi=[cropdetect=limit=26/255:round=2:reset=24]')
+  const vf = []; if (rtx) vf.push('@rtx:' + rtx); if (dyn) vf.push(...filters(['crop', 'edge'], c.bars))
   o.vf = vf.join(',')
   o.deinterlace = s.frame.deinterlace
   o['video-sync'] = s.frame.smooth ? 'display-resample' : 'audio'; o.interpolation = s.frame.smooth ? 'yes' : 'no'; o.tscale = 'oversample'

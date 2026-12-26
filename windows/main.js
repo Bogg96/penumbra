@@ -58,11 +58,18 @@ const outSize = () => { const b = win.getContentBounds(); const k = screen.getDi
 // so Windows can hand the video straight to the monitor with nothing layered on top.
 let parkT; let parkAt
 function park () {
-  if (parked || !win.isFullScreen() || !WIN) return
+  if (parked || still || !win.isFullScreen() || !WIN) return
+  // The helper has to be there before the window goes, or the mouse pointer would come back for a moment.
+  const at = screen.getCursorScreenPoint(); const h = still = spawn(HDRCTL, ['still', hwnd()], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); let went = false
+  const go = () => { if (went || still !== h) return; went = true; const p = screen.getCursorScreenPoint(); if (quitting || !win.isFullScreen() || p.x !== at.x || p.y !== at.y) { unstill(); push('awake'); return } away() }
+  h.stdout.once('data', go); h.on('error', go); setTimeout(go, 600); h.on('exit', () => { go(); if (still === h && !parked) still = null })
+}
+let still = null; const unstill = () => { const h = still; still = null; try { h?.kill() } catch {} }
+function away () {
   parked = true; const b = ui.getBounds(); parkAt = screen.getCursorScreenPoint(); ui.setBounds({ x: b.x - 30000, y: b.y - 30000, width: b.width, height: b.height })
   parkT = setInterval(() => { const p = screen.getCursorScreenPoint(); if (Math.abs(p.x - parkAt.x) + Math.abs(p.y - parkAt.y) > 4) unpark() }, 60)
 }
-function unpark () { if (!parked) return; clearInterval(parkT); parked = false; sync(); ui.focus(); push('unparked') }
+function unpark () { unstill(); if (!parked) return; clearInterval(parkT); parked = false; sync(); ui.focus(); push('unparked') }
 
 // ---------- display and Windows HDR ----------
 const hdrctl = op => new Promise(ok => { if (!WIN || !fs.existsSync(HDRCTL)) return ok(null); execFile(HDRCTL, [op, hwnd()], { windowsHide: true, timeout: 8000 }, (e, out) => { try { ok(JSON.parse(out)) } catch { ok(null) } }) })

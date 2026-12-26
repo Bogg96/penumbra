@@ -51,6 +51,6 @@ for (const how of ['alttab', 'switch', 'alttab again after hiding the buttons'])
   if (how === 'switch') win('to', 'Notepad'); else win('alttab'); await wait(2); await look(how + ', in the other program', 'front')
   if (how === 'switch') win('to', 'Penumbra'); else win('alttab'); await wait(0.3); await look(how + ', back at once', 'behind'); await wait(2); await look(how + ', back', 'behind'); if (how === 'switch') { await wait(8); await look('buttons hidden', 'behind') }
 }
-await pointer('over the picture, full screen', '500,400'); await wait(3); await look('pointer hidden', 'behind'); await pointer('over the buttons, full screen', '300,740'); await pointer('over the title, full screen', '300,40'); await pointer('paused, full screen', '500,400', pause('yes')); await pause('no')()
+await pointer('over the picture, full screen', '500,400'); await wait(3); await look('pointer hidden', 'behind'); await pointer('again after ten more seconds', '520,420', () => wait(10)); await pointer('over the buttons, full screen', '300,740'); await pointer('over the title, full screen', '300,40'); await pointer('paused, full screen', '500,400', pause('yes')); await pause('no')()
 win('mouse', '500,380'); await wait(1); win('key', 0x46); await wait(3); await look('left full screen', 'front')
 say(bad ? bad + ' wrong' : 'all right'); done(bad ? 1 : 0)

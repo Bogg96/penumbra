@@ -36,6 +36,16 @@ int main(int argc, char **argv) {
         HANDLE f = CreateFileW(a[2], GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL); if (f == INVALID_HANDLE_VALUE) return 2;
         BOOL ok = DeviceIoControl(f, 0x900C4 /* FSCTL_SET_SPARSE */, NULL, 0, NULL, 0, &got, NULL); CloseHandle(f); return ok ? 0 : 3;
     }
+    if (!strcmp(op, "still") && argc > 2) { /* keeps the resting pointer hidden: windows that change under it bring the arrow back, and the engine hides it only when the mouse reports something */
+        HWND w = (HWND)(ULONG_PTR)strtoull(argv[2], NULL, 10); POINT a, b; int tries = 0; SetProcessDPIAware(); GetCursorPos(&a); puts("ready"); fflush(stdout);
+        for (int i = 0; IsWindow(w); i++, Sleep(i < 120 ? 5 : 100)) {
+            CURSORINFO c = {sizeof c}; if (!GetCursorPos(&b) || abs(a.x - b.x) + abs(a.y - b.y) > 2) break; /* somebody moves it */
+            if (!GetCursorInfo(&c) || !(c.flags & CURSOR_SHOWING) || !c.hCursor) { tries = 0; continue; }
+            HWND at = WindowFromPoint(b); if (!at || GetAncestor(at, GA_ROOT) != w) continue; /* it still rests on the buttons, or on another program */
+            if (++tries > 60) break; mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, 0);
+        }
+        return 0;
+    }
     if (!strcmp(op, "full") && argc > 3) { /* tells the taskbar to stay behind these windows while one is active: full 1|0 <hwnd> <hwnd> */
         ITaskbarList2 *t = NULL; HRESULT r = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
         if (SUCCEEDED(r)) r = CoCreateInstance(&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskbarList2, (void **)&t);
@@ -52,7 +62,6 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(op, "fit")) { /* the video window fills ours and lies above the drawing surface Chromium adds */
         HWND v = w ? FindWindowExW(w, NULL, L"mpv", NULL) : NULL; RECT a, b; int moved = 0, raised = 0;
-        if (v && IsWindowEnabled(v)) EnableWindow(v, FALSE); /* it needs no mouse, and it puts the arrow back when it finds the pointer over itself */
         if (v && GetClientRect(w, &a) && GetClientRect(v, &b) && a.right > 0) {
             raised = GetWindow(w, GW_CHILD) != v; moved = a.right != b.right || a.bottom != b.bottom;
             if (raised || moved) SetWindowPos(v, HWND_TOP, 0, 0, a.right, a.bottom, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);

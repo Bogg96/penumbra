@@ -20,13 +20,17 @@ public class W {
   public struct CI { public int size, flags; public IntPtr cur; public int x, y; } [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CI c);
   public static void Key(byte k) { byte s = (byte)MapVirtualKey(k, 0); keybd_event(k, s, 0, UIntPtr.Zero); Thread.Sleep(50); keybd_event(k, s, 2, UIntPtr.Zero); }
   public static void Mouse(string p) { var a = p.Split(','); SetProcessDPIAware(); SetCursorPos(int.Parse(a[0]) - 6, int.Parse(a[1])); Thread.Sleep(60); for (int i = 0; i < 3; i++) { mouse_event(1, 2, 0, 0, UIntPtr.Zero); Thread.Sleep(60); } }
+  public struct P { public int x, y; } [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p); [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f); [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h); [DllImport("user32.dll")] static extern IntPtr SetCursor(IntPtr h);
+  public static string Under() { SetProcessDPIAware(); var c = new CI(); c.size = Marshal.SizeOf(typeof(CI)); GetCursorInfo(ref c); P p; p.x = c.x; p.y = c.y; var o = new StringBuilder(); for (var h = WindowFromPoint(p); h != IntPtr.Zero && o.Length < 900; h = GetAncestor(h, 1)) o.Append(C(h) + " enabled=" + IsWindowEnabled(h) + " style=" + GetWindowLong(h, -16).ToString("x") + " ex=" + GetWindowLong(h, -20).ToString("x") + " < ");
+    for (var h = GetWindow(GetAncestor(WindowFromPoint(p), 2), 5); h != IntPtr.Zero; h = GetWindow(h, 2)) o.Append("\n   child " + C(h) + " enabled=" + IsWindowEnabled(h));
+    int[] m = { 0, 1, -1, 2, -2 }; foreach (int d in m) { mouse_event(1, d, 0, 0, UIntPtr.Zero); Thread.Sleep(40); o.Append("\n   move " + d + ": " + Cursor()); } return o.ToString(); }
   public static string Cursor() { var c = new CI(); c.size = Marshal.SizeOf(typeof(CI)); GetCursorInfo(ref c); return (c.flags == 1 && c.cur != IntPtr.Zero ? "shown" : "hidden") + " " + c.flags + " " + c.cur + " " + c.x + "," + c.y; }
   public static void Shot(string f) { SetProcessDPIAware(); using (var b = new Bitmap(GetSystemMetrics(0), GetSystemMetrics(1))) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, b.Size); b.Save(f); } }
 }
 '@
 exit }
 Add-Type -Path $dll
-if ($op -eq 'list') { [W]::List() } elseif ($op -eq 'to') { [W]::To($arg) } elseif ($op -eq 'alttab') { [W]::AltTab() } elseif ($op -eq 'key') { [W]::Key([byte]$arg) } elseif ($op -eq 'mouse') { [W]::Mouse($arg) } elseif ($op -eq 'cursor') { [W]::Cursor() } elseif ($op -eq 'shot') { [W]::Shot($arg) }`)
+if ($op -eq 'list') { [W]::List() } elseif ($op -eq 'to') { [W]::To($arg) } elseif ($op -eq 'alttab') { [W]::AltTab() } elseif ($op -eq 'key') { [W]::Key([byte]$arg) } elseif ($op -eq 'mouse') { [W]::Mouse($arg) } elseif ($op -eq 'under') { [W]::Under() } elseif ($op -eq 'cursor') { [W]::Cursor() } elseif ($op -eq 'shot') { [W]::Shot($arg) }`)
 const win = (op, arg = '') => { try { return execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS, op, String(arg)], { encoding: 'utf8', timeout: 30000 }) } catch (e) { return 'ERR ' + e.message } }
 const made = win('make'); if (made.trim()) say(made); let n = 0
 async function look (name, want) { // want: 'behind' or 'front'
@@ -42,7 +46,7 @@ const js = e => new Promise(ok => { setTimeout(ok, 8000); const i = ++id; const 
 await js("api.call('cmd', 'set', 'speed', '0.1')"); // no graphics card there: at full speed the picture takes the whole processor
  await js("api.call('cmd', 'set', 'pause', 'no')"); await look('in a window', null)
 async function pointer (name, at, before) { // the pointer shows when it moves and goes after three seconds
-  if (before) await before(); win('mouse', at); const a = win('cursor').trim(); await wait(5); const b = win('cursor').trim(); const ok = a.startsWith('shown') && b.startsWith('hidden'); if (!ok) bad++; say(`${ok ? 'ok   ' : 'WRONG'} pointer ${name}: ${a} -> ${b}`)
+  if (before) await before(); win('mouse', at); const a = win('cursor').trim(); await wait(5); const b = win('cursor').trim(); const ok = a.startsWith('shown') && b.startsWith('hidden'); if (!ok) bad++; say(`${ok ? 'ok   ' : 'WRONG'} pointer ${name}: ${a} -> ${b}`); if (!ok) say('   ' + win('under').trim() + '\n   helper running: ' + /hdrctl/.test(execFileSync('tasklist', { encoding: 'utf8' })))
 }
 const pause = v => () => js(`api.call('cmd', 'set', 'pause', '${v}')`); const box = win('list').match(/film - Penumbra \| (-?\d+),(-?\d+) (\d+)x(\d+)/).slice(1).map(Number)
 await pointer('over the picture, in a window', [box[0] + box[2] / 2 | 0, box[1] + box[3] / 2 | 0].join()); await pointer('over the buttons, in a window', [box[0] + 60, box[1] + box[3] - 30].join())

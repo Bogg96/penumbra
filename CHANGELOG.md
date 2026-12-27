@@ -1,5 +1,8 @@
 # What is new
 
+## 1.2.4
+- Discover and Watched: the page of a film or series has a "Copy name" button.
+
 ## 1.2.3
 - Full screen: the Windows taskbar no longer covers the picture after switching to another program and back.
 - The mouse pointer hides by itself after 3 seconds without moving, also over the buttons and while paused. In full screen it used to come back.

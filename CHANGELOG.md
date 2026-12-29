@@ -1,5 +1,10 @@
 # What is new
 
+## 1.3.0
+- Windows: search torrents in Penumbra from Torrents, Discover or Watched. Choose a result to play it or pick an episode.
+- Search Nyaa.si, 1337x and APIBay together or choose one. Anime searches favor Nyaa.si.
+- Best match favors well-seeded, high-quality releases. Filter by seed count or sort by size.
+
 ## 1.2.4
 - Discover and Watched: the page of a film or series has a "Copy name" button.
 

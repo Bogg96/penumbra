@@ -27,3 +27,9 @@ New versions show up inside the program as an Update button.
 - The workflow "Try the TV app" walks through the TV app on an emulator and keeps pictures of every step.
 
 Penumbra is free software under the [GPL 3](LICENSE). The licences of the parts it uses are in `windows/licenses`. The playback engine is the MSYS2 build of mpv and its libraries with debug information removed, listed in `windows/engine-packages.txt`; their sources are at [packages.msys2.org](https://packages.msys2.org).
+
+## Torrent search on Windows
+
+Choose **Torrents → Search torrents**, or **Search torrents** on a title in Discover or Watched. A title search sends the displayed title (and film year if available) to Nyaa.si, 1337x and APIBay. For a single index, choose it before entering a title in Torrents. Anime searches favor Nyaa.si. No account or API key is needed.
+
+Best match favors well-seeded releases, then resolution and source quality. Seed counts are estimates, and “May buffer” flags low availability. You can filter by minimum seeds or sort by seed count or size. Selecting a result connects to peers and opens the usual player or episode picker. Other peers can see your IP address. Use torrents you have permission to share.

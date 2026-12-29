@@ -482,6 +482,7 @@ function watchUpdates () { if (!WIN && !process.env.PENUMBRA_FEED) return; const
 // ---------- requests from the interface ----------
 const API = {
   ...DISCOVER,
+  ...require('./torrent-search'),
   boot: () => ({ settings: S, places: places(), recent: recent(), langs: Object.fromEntries(Object.entries(subs.LANGS).map(([k, v]) => [k, v[0]])), win: WIN, version: app.getVersion(), update: updater.state, cast: cast.state, display, cur: cur.path ? { title: cur.title, sub: cur.sub, tags: cur.tags, path: cur.path, kind: cur.kind, loaded: cur.loaded } : null, props: V, fullscreen: win.isFullScreen(), queue, torDir: torDir(), sources: Object.fromEntries(Object.entries(subs.SOURCES).map(([k, v]) => [k, { name: v.name, key: !!v.key }])), importedFrom: S.importedFrom }),
   cmd: (...a) => mpv.cmd(...a), prop: (k, v) => { if (k === 'aid' && cur.anime) { const t = (V['track-list'] || []).find(x => x.type === 'audio' && x.id === v); if (t) { show().sound = anime.isJa(t) ? 'ja' : LG(t.lang); store.save() } } return mpv.set(k, v) },
   animeSet, skipMark: i => { if (marks[i]) skipMark(marks[i]) },

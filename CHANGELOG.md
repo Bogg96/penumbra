@@ -1,5 +1,10 @@
 # What is new
 
+## 1.3.1
+- Windows: 1337x searches now use indexed results from Torrentio and Knaben, so a website verification page no longer interrupts search.
+- Search YTS, Torrents-CSV and Knaben alongside Nyaa, 1337x and APIBay. Choose one source or search all six.
+- Duplicate results show their sources together. If a source fails, Penumbra shows why and keeps the other results.
+
 ## 1.3.0
 - Windows: search torrents in Penumbra from Torrents, Discover or Watched. Choose a result to play it or pick an episode.
 - Search Nyaa.si, 1337x and APIBay together or choose one. Anime searches favor Nyaa.si.

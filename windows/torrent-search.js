@@ -1,5 +1,5 @@
 // Public indexes are untrusted. Only return plain metadata, never a supplied URL or magnet.
-const hashOK = h => /^[a-f0-9]{40}$/i.test(h) && !/^0+$/.test(h)
+const hashOK = h => typeof h === 'string' && /^[a-f0-9]{40}$/i.test(h) && !/^0+$/.test(h)
 const number = v => Math.max(0, parseInt(String(v).replaceAll(',', ''), 10) || 0)
 function bytes (s) {
   const m = /([\d.,]+)\s*([KMGT])i?B/i.exec(s)
@@ -26,53 +26,123 @@ function nyaa (body) {
     return { name: tag('title'), hash: tag('nyaa:infoHash'), seeds: tag('nyaa:seeders'), peers: tag('nyaa:leechers'), size: bytes(tag('nyaa:size')) }
   })
 }
-function x1337 (body) {
-  if (/no results|nothing found|no torrents found/i.test(body)) return []
-  if (!/table-list/i.test(body)) throw Error()
-  const rows = []
-  for (const [row] of body.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)) {
-    const cells = Array.from(row.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi), m => m[1])
-    const link = /<a\b[^>]*href=["'](\/torrent\/\d+\/[\w.-]+\/?)["'][^>]*>([\s\S]*?)<\/a>/i.exec(cells[0])
-    if (!link || cells.length < 5 || /\/cat\/(?:Apps|Games|Music|XXX|Other)\//i.test(cells[0])) continue
-    rows.push({ path: link[1], name: plain(link[2]), seeds: plain(cells[1]), peers: plain(cells[2]), size: bytes(plain(cells[4])) })
+function csv (body) {
+  const data = JSON.parse(body)
+  const rows = Array.isArray(data) ? data : data.torrents
+  // No categories here. Exclude obvious non-video downloads.
+  return rows.filter(r => typeof r?.name === 'string' && !/\.(?:exe|msi|iso|apk|dmg|zip|rar|mp3|flac|pdf|epub)$/i.test(r.name))
+    .map(r => ({ name: r.name, hash: r.infohash, seeds: r.seeders, peers: r.leechers, size: number(r.size_bytes) }))
+}
+function yts (body, year) {
+  const { status, data } = JSON.parse(body)
+  if (status !== 'ok' || !data) throw Error()
+  if (data.movie_count === 0) return []
+  return data.movies.filter(m => m?.title && (!year || String(m.year) === year)).flatMap(m =>
+    (m.torrents || []).filter(Boolean).map(t => ({
+      name: [m.title, m.year, t.quality, t.type, t.video_codec, m.language].filter(Boolean).join(' '),
+      hash: t.hash, seeds: t.seeds, peers: t.peers, size: number(t.size_bytes) || bytes(t.size)
+    })))
+}
+class IndexError extends Error {}
+async function read (url) {
+  const signal = AbortSignal.timeout(15000)
+  try {
+    const r = await fetch(url, { signal, redirect: 'manual', credentials: 'omit' })
+    if (!r.ok) {
+      await r.body?.cancel()
+      const why = { 403: 'Access denied', 429: 'Rate limited', 451: 'Unavailable in this region' }
+      throw new IndexError(why[r.status] || 'HTTP ' + r.status)
+    }
+    const chunks = []; let length = 0
+    for await (const chunk of r.body) {
+      length += chunk.length
+      if (length > 2 ** 21) throw new IndexError('Response too large')
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks).toString()
+  } catch (e) {
+    if (e instanceof IndexError) throw e
+    throw new IndexError(signal.aborted ? 'Timed out' : 'Connection failed')
   }
-  if (!rows.length && body.includes('/torrent/')) throw Error()
+}
+
+// Knaben provides both a multi-tracker catalog and a tracker-specific keyword search.
+async function knaben (term, only1337x = false) {
+  const filter = only1337x ? '&t=1337x' : ''
+  const { hits } = JSON.parse(await read('https://api.knaben.org/v2/search?q=' + term + '&o=seeders&s=100' + filter))
+  return hits.filter(r => r && (!only1337x || r.trackerId === '1337x') &&
+    Array.isArray(r.categoryId) && r.categoryId.some(c => [2, 3, 6].includes(Math.floor(c / 1000000))))
+    .map(r => ({ name: r.title, hash: r.hash, seeds: r.seeders, peers: r.peers, size: number(r.bytes),
+      via: only1337x ? 'Knaben' : typeof r.tracker === 'string' ? r.tracker.slice(0, 40) : '' }))
+}
+
+// A film's festival and local release years can differ. Always prefer an exact year.
+function titleQuery (q) {
+  const m = /^(.+?)\s+\(?(19\d\d|20\d\d)\)?$/.exec(q)
+  return m ? { title: m[1].trim(), year: m[2] } : { title: q }
+}
+const normalize = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+async function catalog1337x (q, filmId) {
+  const episode = /^(.+?)[ ._-]+s(\d{1,2})e(\d{1,3})$/i.exec(q)
+  const kind = episode ? 'series' : 'movie'
+  const { title, year } = titleQuery(episode ? episode[1] : q)
+  let id = !episode && typeof filmId === 'string' && /^tt\d{6,10}$/.test(filmId) && filmId
+  if (!id) {
+    const { metas } = JSON.parse(await read('https://v3-cinemeta.strem.io/catalog/' + kind + '/top/search=' + encodeURIComponent(title) + '.json'))
+    const matches = metas.filter(m => typeof m?.name === 'string' && normalize(m.name) === normalize(title) && /^tt\d{6,10}$/.test(m.id))
+    const gap = m => year ? Math.abs(parseInt(m.releaseInfo || m.year, 10) - Number(year)) : 0
+    const match = matches.find(m => gap(m) === 0) || matches.find(m => gap(m) === 1)
+    if (!match) return []
+    id = match.id
+  }
+  if (episode) id += ':' + Number(episode[2]) + ':' + Number(episode[3])
+  const { streams } = JSON.parse(await read('https://torrentio.strem.fun/providers=1337x/stream/' + kind + '/' + id + '.json'))
+  const rows = []
+  for (const stream of streams) {
+    if (typeof stream?.title !== 'string' || !hashOK(stream.infoHash)) continue
+    const lines = stream.title.trim().split(/\r?\n/)
+    const info = lines.at(-1)
+    if (lines.length < 2 || !/⚙️?\s*1337x\s*$/i.test(info)) continue
+    rows.push({ name: lines[0], hash: stream.infoHash, seeds: /👤\s*([\d,]+)/.exec(info)?.[1],
+      size: bytes(info), via: 'Torrentio' })
+  }
   return rows
 }
-async function read (url) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(12000), redirect: 'error', credentials: 'omit' })
-  if (!r.ok) throw Error()
-  const chunks = []; let length = 0
-  for await (const chunk of r.body) {
-    length += chunk.length
-    if (length > 2 ** 21) throw Error()
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks).toString()
+
+async function search1337x (q, filmId) {
+  // 1337x's HTML can be a verification page. Use attributed public metadata only.
+  let failure
+  try {
+    const rows = await catalog1337x(q, filmId)
+    if (rows.length) return rows
+  } catch (e) { failure = e }
+  const rows = await knaben(encodeURIComponent(q), true)
+  if (!rows.length && failure) throw failure
+  return rows
 }
-async function torrentSearch (source, query) {
+
+async function torrentSearch (source, query, filmId) {
   const q = typeof query === 'string' && query.trim()
-  if (!q || q.length > 180) throw Error('Enter a shorter title.')
-  const term = encodeURIComponent(q)
+  if (!q || q.length > 180) throw Error('Enter a title of up to 180 characters.')
+  const term = encodeURIComponent(q.toWellFormed())
   let rows
   try {
-    if (source === 'Nyaa') rows = nyaa(await read('https://nyaa.si/?page=rss&c=1_0&f=0&s=seeders&o=desc&q=' + term))
-    else if (source === 'APIBay') rows = bay(await read('https://apibay.org/q.php?cat=200&q=' + term))
-    else if (source === '1337x') rows = x1337(await read('https://1337x.to/sort-search/' + term + '/seeders/desc/1/'))
-    else throw Error()
-  } catch { throw Error('Index unavailable') }
-  return rows.filter(r => typeof r.name === 'string' && r.name.trim() && (r.path || hashOK(r.hash))).slice(0, 100)
-    .map(r => ({ ...r, source, name: r.name.trim().slice(0, 400), hash: r.hash?.toLowerCase(), seeds: number(r.seeds), peers: number(r.peers) }))
+    switch (source) {
+      case 'Nyaa': rows = nyaa(await read('https://nyaa.si/?page=rss&c=1_0&f=0&s=seeders&o=desc&q=' + term)); break
+      case 'APIBay': rows = bay(await read('https://apibay.org/q.php?cat=200&q=' + term)); break
+      case '1337x': rows = await search1337x(q, filmId); break
+      case 'Knaben': rows = await knaben(term); break
+      case 'Torrents-CSV': rows = csv(await read('https://torrents-csv.com/service/search?size=100&q=' + term)); break
+      case 'YTS': {
+        const { title, year } = titleQuery(q)
+        rows = yts(await read('https://movies-api.accel.li/api/v2/list_movies.json?limit=50&query_term=' + encodeURIComponent(title)), year)
+        break
+      }
+      default: throw new IndexError('Unknown source')
+    }
+  } catch (e) { throw e instanceof IndexError ? e : Error('Index unavailable (unexpected response)') }
+  return rows.filter(r => typeof r.name === 'string' && r.name.trim() && hashOK(r.hash)).slice(0, 100)
+    .map(r => ({ ...r, source, name: r.name.trim().slice(0, 400), hash: r.hash.toLowerCase(), seeds: number(r.seeds), peers: r.peers == null ? null : number(r.peers) }))
 }
-// Resolve a 1337x detail page only after the user picks a release.
-async function torrentHash (path) {
-  if (typeof path === 'string' && /^\/torrent\/\d+\/[\w.-]+\/?$/.test(path) && !path.includes('/..')) {
-    try {
-      const body = await read('https://1337x.to' + path)
-      const hash = /href=["']magnet:\?xt=urn:btih:([\da-f]{40})(?=["'&])/i.exec(body)?.[1]
-      if (hashOK(hash)) return hash.toLowerCase()
-    } catch {}
-  }
-  throw Error('Could not get the magnet from 1337x. Try another release.')
-}
-module.exports = { torrentSearch, torrentHash }
+module.exports = { torrentSearch }

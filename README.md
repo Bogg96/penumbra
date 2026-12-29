@@ -30,6 +30,8 @@ Penumbra is free software under the [GPL 3](LICENSE). The licences of the parts 
 
 ## Torrent search on Windows
 
-Choose **Torrents → Search torrents**, or **Search torrents** on a title in Discover or Watched. A title search sends the displayed title (and film year if available) to Nyaa.si, 1337x and APIBay. For a single index, choose it before entering a title in Torrents. Anime searches favor Nyaa.si. No account or API key is needed.
+Choose **Torrents → Search torrents**, or **Search torrents** on a title in Discover or Watched. Select one source before typing or search all six together. The default search shares the query with Nyaa.si, APIBay, Torrents-CSV, YTS (movies-api.accel.li) and Knaben. Anime searches favor Nyaa.si. No account or API key is needed.
+
+For 1337x, Penumbra matches a title through Cinemeta or uses the film ID from Discover. It requests 1337x results from Torrentio by IMDb ID and falls back to a 1337x-only search on Knaben by keyword. These catalogs can lag behind the website. For an episode, include the season and episode number, for example `S01E02`.
 
 Best match favors well-seeded releases, then resolution and source quality. Seed counts are estimates, and “May buffer” flags low availability. You can filter by minimum seeds or sort by seed count or size. Selecting a result connects to peers and opens the usual player or episode picker. Other peers can see your IP address. Use torrents you have permission to share.

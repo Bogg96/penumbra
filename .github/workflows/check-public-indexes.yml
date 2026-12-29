@@ -20,5 +20,5 @@ jobs:
           EV=$(node -p "require('./windows/package-lock.json').packages['node_modules/electron'].version")
           curl -fsSL --retry 2 -o electron.zip "https://github.com/electron/electron/releases/download/v$EV/electron-v$EV-win32-x64.zip"
           echo "$(cat windows/electron.sha256)  electron.zip" | sha256sum -c -
-          unzip -q electron.zip -d runtime
+          python -m zipfile -e electron.zip runtime
           runtime/electron.exe windows/check-indexes.cjs

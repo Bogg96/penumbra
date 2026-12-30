@@ -36,6 +36,10 @@ async function check () {
     throw Error(expr + ' failed, got ' + await js('$("#modal").innerText'))
   }
   await js("window.choose = (label,value) => {const e=document.querySelector('[aria-label=\"'+label+'\"]'); e.value=value; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change'))}; true")
+  await js("searchTorrents({kind:'film',title:'Film',year:2009,id:'tt1234567'})")
+  await wait("$('#modal [role=status]').innerText.includes('No results')")
+  assert.ok(calls.some(([s,q]) => s === 'YTS' && q === 'Film 2009'))
+  calls = []
   const open = "searchTorrents({kind:'series',genres:['Documentary'],title:'Earth',id:'tt1234567'})"
   const search = "$('.releaseQuery button').click()"
   await js(open)

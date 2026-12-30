@@ -44,10 +44,17 @@ function yts (body, year) {
     })))
 }
 class IndexError extends Error {}
-async function read (url, headers) {
+async function read (url, headers, showLookup = false) {
   const signal = AbortSignal.timeout(15000)
   try {
     const r = await fetch(url, { signal, headers, redirect: 'manual', credentials: 'omit' })
+    // TVmaze's IMDb lookup redirects to its canonical show record.
+    if (showLookup && !headers && [301, 302, 307, 308].includes(r.status)) {
+      await r.body?.cancel()
+      const next = new URL(r.headers.get('location') || '', url)
+      if (next.origin !== 'https://api.tvmaze.com' || !/^\/shows\/\d+$/.test(next.pathname)) throw new IndexError('Unexpected guide redirect')
+      return read(next.origin + next.pathname)
+    }
     if (!r.ok) {
       await r.body?.cancel()
       const why = { 403: 'Access denied', 429: 'Rate limited', 451: 'Unavailable in this region' }
@@ -151,7 +158,7 @@ async function torrentSearch (source, query, catalogId, series = false) {
 async function numberedGuide (id) {
   if (!/^tt\d{6,10}$/.test(id)) return []
   const base = 'https://api.tvmaze.com/'
-  const show = JSON.parse(await read(base + 'lookup/shows?imdb=' + id))
+  const show = JSON.parse(await read(base + 'lookup/shows?imdb=' + id, undefined, true))
   if (!Number.isSafeInteger(show.id)) return []
   const episodes = JSON.parse(await read(base + 'shows/' + show.id + '/episodes'))
   return episodes.filter(e => Number.isInteger(e.season) && e.season > 0 && e.season < 1900 &&

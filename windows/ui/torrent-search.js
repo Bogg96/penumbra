@@ -42,9 +42,9 @@ function episodePicker (item, query, reset) {
     el('div', { class: 'episodeFields' }, el('label', {}, 'Season', season), manual, episodes, custom, lookup), note)
   let guide = []
   let catalog = item
-  let request = 0
+  let request = 0; let aliases
   let seasons = []
-  const active = () => season.value !== 'any'
+  const active = () => !row.hidden && season.value !== 'any'
   const value = () => season.value === 'other' ? +manual.value : +season.value
   function populate (preserve = false) {
     const prev = preserve && episode.value
@@ -98,7 +98,8 @@ function episodePicker (item, query, reset) {
       note.textContent = ''
       if (data.some(x => x.season >= 1900)) {
         note.textContent = 'Checking alternate season numbering…'
-        const numbered = (await api.call('numberedGuide', show.id))?.ok
+        aliases = api.call('numberedGuide', show.id).catch(() => null)
+        const numbered = (await aliases)?.ok
         if (!current()) return
         if (numbered?.length) {
           guide = [...numbered, ...data]
@@ -110,13 +111,13 @@ function episodePicker (item, query, reset) {
     finally {
       if (current()) {
         lookup.disabled = false
-        if (!guide.length) note.textContent = 'No guide available. Choose Entire show or enter a season manually.'
+        if (!guide.length && note.textContent === 'Loading seasons…') note.textContent = 'No guide available. Choose Entire show or enter a season manually.'
       }
     }
   }
   if (item?.kind === 'series') queueMicrotask(load)
   if (!item) query.addEventListener('input', () => {
-    request++; catalog = null; lookup.disabled = false; note.textContent = ''
+    request++; catalog = null; aliases = null; lookup.disabled = false; note.textContent = ''
     if (guide.length) { guide = []; menu('any'); reset() }
   })
   function read (anime, original) {
@@ -127,7 +128,7 @@ function episodePicker (item, query, reset) {
     return { ...Episodes.selection(original ? guide.filter(x => x.episode > 0) : [], value(), n), seasons, anime: anime || item?.kind === 'anime',
       alt: original && item?.alt, catalogId: original && catalog?.kind === 'series' ? catalog.id : null }
   }
-  return { row, read, active }
+  return { row, read, active, ready: () => value() >= 1900 && aliases }
 }
 function searchTorrents (item, back) {
   const sources = ['Nyaa', '1337x', 'APIBay', 'Knaben', 'Torrents-CSV', 'YTS']
@@ -243,6 +244,13 @@ function searchTorrents (item, back) {
     const id = run
     const active = () => id === run && list.isConnected
     if (!term) { status.textContent = 'Enter a title to search.'; query.focus(); return }
+    const guide = series.ready()
+    if (guide) {
+      status.textContent = 'Checking alternate episode numbers…'
+      await guide
+      if (!active()) return
+      status.textContent = ''
+    }
     pick = series.read(mode.value === 'Anime' || mode.value === 'Nyaa', !item || term === initial)
     if (pick === false) { status.textContent = 'Enter a whole number from 1 to 9999 or choose an option from the menu.'; return }
     if (privateMode() && !loggedIn) { status.textContent = 'Connect to FileList first.'; return }

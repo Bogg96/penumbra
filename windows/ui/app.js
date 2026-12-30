@@ -213,12 +213,24 @@ function askLink () {
   modal(el('h2', {}, 'Open a link or torrent'), el('p', {}, 'Paste a magnet link, a .torrent address or a direct video link. Torrents start playing while they download. You can also drop a .torrent file on the window.'), i, el('div', { class: 'foot' }, btn('Cancel', closeModal), btn('Open', go, 'main'))); quiet(call('torrentWarm')); quiet(call('clipboard')).then(t => { if (/^magnet:\?|^https?:\/\/\S+$/i.test((t || '').trim())) { i.value = t.trim(); i.select() } })
 }
 let tpend = null
-async function addTorrent (src) {
+async function addTorrent (src, pick) {
   tpend = src; const line = el('p', {}, 'Looking for people who share it'); modal(el('h2', {}, 'Opening torrent'), line, el('div', { class: 'spin', style: 'margin:1rem auto' }), el('div', { class: 'foot' }, btn('Cancel', closeModal))); addTorrent.line = line
   let i; try { i = await call('torrentAdd', src) } catch { if (tpend === src) closeModal(); return } if (tpend !== src) return
-  const v = i.files.filter(f => f.video); if (v.length === 1) { closeModal(); return playTor(i, v[0]) }
+  const v = i.files.filter(f => f.video); if (!pick && v.length === 1) { closeModal(); return playTor(i, v[0]) }
   if (!v.length) { modal(el('h2', {}, i.name), el('p', {}, 'There is no video in this torrent.'), el('div', { class: 'foot' }, btn('Close', async () => { closeModal(); await call('torrentRemove', i.hash, true) }, 'main'))); return }
-  v.sort((a, b) => coll.compare(a.path, b.path)); modal(el('h2', {}, i.name), el('p', {}, `${v.length} videos. Choose the one to play; only that one is downloaded.`), v.map(f => el('button', { class: 'opt', onclick: () => { closeModal(); playTor(i, f) } }, I('play'), el('b', {}, f.name), el('small', {}, size(f.length)))), el('div', { class: 'foot' }, btn('Cancel', closeModal)))
+  v.sort((a, b) => coll.compare(a.path, b.path))
+  const { preferred, play } = pick ? Episodes.files(v, pick) : { preferred: v }
+  if (play) { closeModal(); return playTor(i, play) }
+  const choice = pick && Episodes.code(pick.season, pick.episode)
+  const show = files => {
+    const hint = !pick ? files.length + ' videos.' : !preferred.length ? 'Could not verify ' + choice + '. Check the filenames.' :
+      files === v ? 'Choose a video for ' + choice + '.' : 'Likely matches for ' + choice + '.'
+    modal(el('h2', {}, i.name), el('p', {}, hint + ' Only the video you choose is downloaded.'),
+      el('div', { class: 'releases' }, files.map(f => el('button', { class: 'opt', onclick: () => { closeModal(); playTor(i, f) } },
+        I('play'), el('b', {}, pick ? f.path : f.name), el('small', {}, size(f.length))))),
+      el('div', { class: 'foot' }, files.length < v.length && btn('Show all videos', () => show(v)), btn('Cancel', closeModal)))
+  }
+  show(preferred.length ? preferred : v)
 }
 const playTor = (i, f) => quiet(call('torrentPlay', i.hash, f.i, null, i.src))
 function renderTor () {

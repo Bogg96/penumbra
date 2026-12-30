@@ -1,5 +1,10 @@
 # What is new
 
+## 1.5.0
+- In Windows torrent search, choose a season and episode for a series, anime or documentary. Pick from the episode guide or enter a number yourself.
+- Episode results include season and series packs that may contain your episode. Penumbra checks filenames when you open a result and lets you choose if the match is uncertain.
+- Choose Whole season to look for packs first. If no seeded season pack turns up, Penumbra looks for individual episodes. Select Find more episodes to continue through the season.
+
 ## 1.4.0
 - Windows users can set a storage limit in Settings → Torrents. Leave it blank or set it to 0 for unlimited storage.
 - When a new download needs room, Penumbra deletes the oldest torrents it saved in that folder first. A torrent larger than the limit can finish and stays until the next download starts.

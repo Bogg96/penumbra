@@ -43,9 +43,17 @@ async function search (kind, q) {
 }
 // Search results are short; this asks for everything, and for a series also which episode is the last one.
 async function full (i) {
-  if (i.kind === 'anime') return i.genres && i.genres.length ? i : ani((await gql(`{Media(id:${+i.id.slice(2)}){${FIELDS}}}`)).Media)
+  if (i.kind === 'anime') return i.format && i.genres?.length ? i : ani((await gql(`{Media(id:${+i.id.slice(2)}){${FIELDS}}}`)).Media)
   const m = (await get(`${CINE}/meta/${TYPE[i.kind]}/${i.id}.json`)).meta; if (!m) return i; const r = cine(m, i.kind)
-  const v = (m.videos || []).filter(x => x.season > 0 && (!x.released || Date.parse(x.released) < Date.now())).sort((a, b) => a.season - b.season || (a.episode || a.number) - (b.episode || b.number)).pop(); if (v) r.last = { season: v.season, episode: v.episode || v.number }; r.ended = /\d{4}\s*[-–]\s*\d{4}/.test(r.years) || /^\d{4}$/.test(r.years); return r
+  if (i.kind === 'series') {
+    r.guide = (m.videos || []).filter(x => x.season > 0 && (!x.released || Date.parse(x.released) < Date.now()))
+      .map(x => ({ season: +x.season, episode: +(x.episode || x.number), title: String(x.name || x.title || '') }))
+      .filter(x => Number.isInteger(x.season) && Number.isInteger(x.episode) && x.episode > 0)
+      .sort((a, b) => a.season - b.season || a.episode - b.episode)
+    const v = r.guide.at(-1)
+    if (v) r.last = { season: v.season, episode: v.episode }
+  }
+  r.ended = /\d{4}\s*[-–]\s*\d{4}/.test(r.years) || /^\d{4}$/.test(r.years); return r
 }
 
 // ---------- tips ----------
@@ -79,5 +87,5 @@ async function match ({ title, year, season, episode, anime, minutes }) {
 }
 // A series counts as seen after its last episode; before that it is something you are watching.
 const stage = (i, season, episode) => i.kind === 'film' || episode == null ? 'seen' : i.kind === 'anime' ? (i.format === 'MOVIE' || (i.episodes && episode >= i.episodes) ? 'seen' : 'started') : i.ended && i.last && (season > i.last.season || (season === i.last.season && episode >= i.last.episode)) ? 'seen' : 'started'
-const small = i => ({ id: i.id, kind: i.kind, title: i.title, year: i.year, rating: i.rating, genres: i.genres, people: i.people, poster: i.poster, link: i.link })
+const small = i => ({ id: i.id, kind: i.kind, title: i.title, year: i.year, rating: i.rating, genres: i.genres, people: i.people, poster: i.poster, link: i.link, format: i.format, episodes: i.episodes, alt: i.alt })
 module.exports = { browse, search, full, tips, identify, stage, small, GENRES }

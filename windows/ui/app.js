@@ -213,9 +213,9 @@ function askLink () {
   modal(el('h2', {}, 'Open a link or torrent'), el('p', {}, 'Paste a magnet link, a .torrent address or a direct video link. Torrents start playing while they download. You can also drop a .torrent file on the window.'), i, el('div', { class: 'foot' }, btn('Cancel', closeModal), btn('Open', go, 'main'))); quiet(call('torrentWarm')); quiet(call('clipboard')).then(t => { if (/^magnet:\?|^https?:\/\/\S+$/i.test((t || '').trim())) { i.value = t.trim(); i.select() } })
 }
 let tpend = null
-async function addTorrent (src, pick) {
+async function addTorrent (src, pick, layout) {
   tpend = src; const line = el('p', {}, 'Looking for people who share it'); modal(el('h2', {}, 'Opening torrent'), line, el('div', { class: 'spin', style: 'margin:1rem auto' }), el('div', { class: 'foot' }, btn('Cancel', closeModal))); addTorrent.line = line
-  let i; try { i = await call('torrentAdd', src) } catch { if (tpend === src) closeModal(); return } if (tpend !== src) return
+  let i; try { i = await call('torrentAdd', src, layout) } catch { if (tpend === src) closeModal(); return } if (tpend !== src) return
   const v = i.files.filter(f => f.video); if (!pick && v.length === 1) { closeModal(); return playTor(i, v[0]) }
   if (!v.length) { modal(el('h2', {}, i.name), el('p', {}, 'There is no video in this torrent.'), el('div', { class: 'foot' }, btn('Close', async () => { closeModal(); await call('torrentRemove', i.hash, true) }, 'main'))); return }
   v.sort((a, b) => coll.compare(a.path, b.path))

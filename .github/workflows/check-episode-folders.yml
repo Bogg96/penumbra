@@ -1,0 +1,26 @@
+name: Check episode folders
+on:
+  push:
+    branches: [test/episode-folders-1-6]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: windows
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: node --test torrent-layout.test.mjs torrent-storage.test.mjs torrent-search.test.js episodes.test.js
+      - name: Download and resume local private torrents
+        run: |
+          set -euo pipefail
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          cp stubs/webrtc.js node_modules/webrtc-polyfill/index.js
+          rm -rf node_modules/node-datachannel
+          node check-storage.mjs

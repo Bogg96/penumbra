@@ -23,11 +23,30 @@ function inspect (root, entry) {
     return { file, size: Number(s.size) }
   } catch (e) { if (e.code !== 'ENOENT') throw e }
 }
-function create (root, f) {
+function removeOwned (root, entry, item) {
+  const disk = inspect(root, entry)
+  if (!disk) return
+  fs.unlinkSync(disk.file)
+  if (!item.layout) return
+  // Only prune empty folders created when opening a managed download.
+  let dir = path.dirname(disk.file)
+  while (dir !== root && item.dirs?.includes(path.relative(root, dir))) {
+    try { fs.rmdirSync(dir) } catch { break }
+    dir = path.dirname(dir)
+  }
+}
+function create (root, f, item) {
   const file = location(root, f.path)
   if (!file) return
   const parent = path.dirname(file)
-  fs.mkdirSync(parent, { recursive: true })
+  const made = fs.mkdirSync(parent, { recursive: true })
+  if (made && item.layout) {
+    const dirs = item.dirs ??= []
+    for (let d = parent; !samePath(d, root); d = path.dirname(d)) {
+      dirs.push(path.relative(root, d))
+      if (samePath(d, made)) break
+    }
+  }
   if (!samePath(fs.realpathSync.native(parent), parent)) return
   let fd
   try {
@@ -54,9 +73,17 @@ export class TorrentStorage {
     fs.writeFileSync(this.filename + '.tmp', JSON.stringify(items))
     fs.renameSync(this.filename + '.tmp', this.filename)
   }
-  release (t) {
+  record (t) {
+    const root = fs.realpathSync.native(t.path)
+    return this.read().find(x => x.hash === t.infoHash && samePath(x.root, root))
+  }
+  release (t, erase = false) {
     const root = fs.realpathSync.native(t.path)
     const items = this.read()
+    if (erase) {
+      const item = items.find(x => x.hash === t.infoHash && samePath(x.root, root))
+      for (const entry of item?.files || []) removeOwned(root, entry, item)
+    }
     this.save(items.filter(x => x.hash !== t.infoHash || !samePath(x.root, root)))
   }
 
@@ -85,6 +112,7 @@ export class TorrentStorage {
     }
     let current = here.find(x => x.hash === hash)
     if (!current) { current = { root, hash, files: [] }; items.push(current) }
+    if (torrent.layout) current.layout = torrent.layout
     const selected = new Set(files.map(f => f.path))
     const extra = files.reduce((total, f) => total + (current.files.some(x => x.name === f.path && x.selected) ? 0 : f.length), 0)
     // Speculative prefetch must never evict a film or exceed the budget.
@@ -96,7 +124,7 @@ export class TorrentStorage {
       if (!chosen && !files.some(x => x._startPiece <= f._endPiece && x._endPiece >= f._startPiece)) continue
       let entry = current.files.find(x => x.name === f.path)
       if (!entry) {
-        entry = create(root, f)
+        entry = create(root, f, current)
         if (!entry) continue // pre-existing file, never claim it
         current.files.push(entry)
       }
@@ -117,8 +145,7 @@ export class TorrentStorage {
         await close(item.hash, root)
         item.files = item.files.filter(entry => {
           try {
-            const disk = inspect(root, entry)
-            if (disk) fs.unlinkSync(disk.file)
+            removeOwned(root, entry, item)
             return false
           } catch { return true }
         })

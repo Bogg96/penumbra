@@ -21,12 +21,12 @@ async function check () {
     return new Promise(() => {})
   })
   await ui.loadFile(path.join(__dirname, 'ui', 'index.html'))
-  const js = code => ui.webContents.executeJavaScript(code)
+  const js = code => ui.webContents.executeJavaScript(code).catch(e => { console.error(code); throw e })
   async function wait (expr) {
     for (let i=0; i<80; i++) { if (await js(expr)) return; await delay(50) }
     throw Error(expr + ' failed, got ' + await js('$("#modal").innerText'))
   }
-  await js("window.choose = (label,value) => {const e=document.querySelector('[aria-label=\"'+label+'\"]'); e.value=value; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change'))}")
+  await js("window.choose = (label,value) => {const e=document.querySelector('[aria-label=\"'+label+'\"]'); e.value=value; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change'))}; true")
   const open = "searchTorrents({kind:'series',genres:['Documentary'],title:'Earth',id:'tt1234567'});choose('Season','2')"
   const search = "$('.releaseQuery button').click()"
   await js(open)

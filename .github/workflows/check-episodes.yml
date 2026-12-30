@@ -22,3 +22,5 @@ jobs:
           echo "$(cat windows/electron.sha256)  electron.zip" | sha256sum -c -
           python -m zipfile -e electron.zip runtime
           runtime/electron.exe windows/check-episodes.cjs
+      - name: Probe public catalog metadata without peer connections
+        run: node windows/check-catalog.cjs

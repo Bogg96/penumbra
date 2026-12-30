@@ -1,5 +1,9 @@
 # What is new
 
+## 1.6.0
+- New Windows torrent downloads are organized by title. Episodes go under the show, season and episode, whether you choose one episode or open a series pack.
+- The folder button opens the selected video's folder. Matching subtitles go beside the video, and existing downloads stay in place.
+
 ## 1.5.1
 - The Windows season menu now lists Entire show and all available seasons. Select a season to see its episodes. In standalone search, use Load seasons to find the guide.
 - Year-based guides now accept four-digit seasons. Penumbra also checks TVmaze for alternate season and episode numbers matched by title.

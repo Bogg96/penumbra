@@ -56,7 +56,7 @@ export function recall (dir, hash) {
 }
 export function keep (dir, t) {
   if (!dir || !t.ready || t.destroyed) return; const have = Buffer.from(t.bitfield.buffer).toString('base64'); const peers = t.wires.filter(w => w.downloaded && w.remoteAddress && w.remotePort && /Outgoing/.test(w.type)).map(w => `${w.remoteAddress.replace(/^::ffff:/, '')}:${w.remotePort}`).slice(0, 40)
-  if (peers.length) t._good = peers; const s = JSON.stringify({ path: t.path, have, peers: t._good || [], when: Date.now() }); if (t._kept === have) return; t._kept = have
+  if (peers.length) t._good = peers; const s = JSON.stringify({ path: t.path, layout: t.layout, have, peers: t._good || [], when: Date.now() }); if (t._kept === have) return; t._kept = have
   try { fs.mkdirSync(dir, { recursive: true }); if (!fs.existsSync(file(dir, t.infoHash, '.torrent'))) fs.writeFileSync(file(dir, t.infoHash, '.torrent'), t.torrentFile); const f = file(dir, t.infoHash, '.json'); fs.writeFileSync(f + '.new', s); fs.renameSync(f + '.new', f) } catch {}
 }
 export function forget (dir, hash) { if (dir && /^[0-9a-f]{40}$/i.test(hash || '')) for (const e of ['.json', '.torrent']) try { fs.unlinkSync(file(dir, hash, e)) } catch {} }

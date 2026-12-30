@@ -52,6 +52,10 @@ FileList searches use a title lookup and filter the returned results by the epis
 
 ## Torrent storage on Windows
 
+New downloads go into a title folder. A single episode and an episode from a full series both use the same structure, such as `Game of Thrones\Season 3\Episode 5\Game.of.Thrones.S03E05.mkv`. The folder button on a torrent opens the selected video's folder. Existing downloads keep their paths.
+
+Penumbra uses the selected show title when available and reads each file's season and episode from the torrent. It uses your selection to fill in missing numbers for a single video. Files with no identifiable episode stay in the show or season folder. Matching subtitles go beside the episode. Windows-incompatible names are cleaned up and conflicting filenames get a suffix.
+
 In **Settings → Torrents**, enter a whole number under **Torrent storage limit (GB)**. Leave it blank or enter 0 for unlimited storage, the default. Penumbra uses the same units as its file size display (1 GB = 1,024³ bytes).
 
 When you start a download, Penumbra reserves room for the selected video and subtitles and permanently deletes older torrents from the same download folder, oldest first, only as needed. Files from one torrent are kept together. With a 20 GB limit, a 40 GB movie can finish and stay indefinitely. It is removed when you start the next torrent. You still need enough free space for the movie.

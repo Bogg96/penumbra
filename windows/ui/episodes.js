@@ -147,6 +147,6 @@ const Episodes = (() => {
     const found = new Set(rows.filter(r => r.seeds > 0).map(r => r.coverage.number))
     return numbers.filter(n => !found.has(n) && !tried.has(n)).slice(0, 3)
   }
-  return { code, episodic, seasonOf, selection, match, files, queries, missing }
+  return { code, episodic, seasonOf, baseTitle, parse, selection, match, files, queries, missing }
 })()
 if (typeof module !== 'undefined') module.exports = Episodes

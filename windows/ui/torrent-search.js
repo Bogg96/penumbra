@@ -236,7 +236,10 @@ function searchTorrents (item, back) {
     }
     closeModal()
     const target = pick && { ...pick, singleSeason: r.coverage.singleSeason }
-    addTorrent('magnet:?xt=urn:btih:' + r.hash + '&dn=' + encodeURIComponent(r.name.toWellFormed()), target)
+    const layout = pick
+      ? { series: true, title: query.value.trim(), season: pick.season, episode: pick.episode, anime: pick.anime }
+      : item && query.value.trim() === initial ? { title: item.title, movie: true } : {}
+    addTorrent('magnet:?xt=urn:btih:' + r.hash + '&dn=' + encodeURIComponent(r.name.toWellFormed()), target, layout)
   }
   async function search () {
     reset()

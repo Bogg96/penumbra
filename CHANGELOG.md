@@ -1,5 +1,10 @@
 # What is new
 
+## 1.4.0
+- Windows users can set a storage limit in Settings → Torrents. Leave it blank or set it to 0 for unlimited storage.
+- When a new download needs room, Penumbra deletes the oldest torrents it saved in that folder first. A torrent larger than the limit can finish and stays until the next download starts.
+- Cleanup excludes files from older versions and torrents you explicitly remove with “Remove, keep files”.
+
 ## 1.3.1
 - Windows: 1337x searches now use indexed results from Torrentio and Knaben, so a website verification page no longer interrupts search.
 - Search YTS, Torrents-CSV and Knaben alongside Nyaa, 1337x and APIBay. Choose one source or search all six.

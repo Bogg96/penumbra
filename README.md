@@ -35,3 +35,11 @@ Choose **Torrents → Search torrents**, or **Search torrents** on a title in Di
 For 1337x, Penumbra matches a title through Cinemeta or uses the film ID from Discover. It requests 1337x results from Torrentio by IMDb ID and falls back to a 1337x-only search on Knaben by keyword. These catalogs can lag behind the website. For an episode, include the season and episode number, for example `S01E02`.
 
 Best match favors well-seeded releases, then resolution and source quality. Seed counts are estimates, and “May buffer” flags low availability. You can filter by minimum seeds or sort by seed count or size. Selecting a result connects to peers and opens the usual player or episode picker. Other peers can see your IP address. Use torrents you have permission to share.
+
+## Torrent storage on Windows
+
+In **Settings → Torrents**, enter a whole number under **Torrent storage limit (GB)**. Leave it blank or enter 0 for unlimited storage, the default. Penumbra uses the same units as its file size display (1 GB = 1,024³ bytes).
+
+When you start a download, Penumbra reserves room for the selected video and subtitles and permanently deletes older torrents from the same download folder, oldest first, only as needed. Files from one torrent are kept together. With a 20 GB limit, a 40 GB movie can finish and stay indefinitely. It is removed when you start the next torrent. You still need enough free space for the movie.
+
+Changing the setting, browsing results, opening the episode picker and restarting the app never trigger cleanup. Automatic episode prefetch skips downloads that would exceed the limit. **Remove, keep files** excludes that torrent from cleanup. Penumbra manages files it creates from version 1.4.0 onward, including downloads made with no limit set. Files already in the folder from earlier versions are left alone.

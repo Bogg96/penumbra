@@ -11,7 +11,7 @@ const DEFAULTS = {
   decode: { hwdec: true },
   audio: { device: 'auto', passthrough: false, exclusive: false, night: false, dialogue: 0, volume: 100, langs: '' },
   subs: { langs: ['ro', 'en'], autoDownload: true, autoSync: true, saveBeside: true, size: 45, color: '#DDDDDD', pos: 100, font: '', bold: false, style: 'outline', overrideAss: false, hdrBrightness: 200, keys: { subsro: '', subdl: '' }, sources: { opensubtitles: true, yify: true, gestdown: true, subsro: true, subdl: true } },
-  torrent: { dir: '', keep: true, upKBps: 500, stopAfter: true },
+  torrent: { dir: '', maxGB: 0, keep: true, upKBps: 500, stopAfter: true },
   general: { resume: true, autoNext: true, startFullscreen: false, seekStep: 5, skip: 'button', tick: true, singleClickPause: true, onTop: false, checkUpdates: true, screenshotDir: '', extra: '' },
   explorer: { pins: [], last: '', view: 'grid', sort: 'name', hideEmpty: false },
   // Anime has its own picture settings. `shows` remembers, per series, what was corrected by hand.

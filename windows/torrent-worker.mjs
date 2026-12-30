@@ -90,7 +90,8 @@ async function closeStore (hash, erase = false) {
 }
 async function prepare (t, f, m, ahead = false) {
   const view = diskView(t)
-  const files = (ahead ? [f] : [f, ...subtitles(t, f)]).map(x => view.files[t.files.indexOf(x)])
+  const selection = ahead ? [f] : [f, ...subtitles(t, f)]
+  const files = selection.map(x => view.files[t.files.indexOf(x)])
   if (t.layout) {
     const root = fs.realpathSync.native(t.path)
     for (const file of view.files) {
@@ -98,7 +99,8 @@ async function prepare (t, f, m, ahead = false) {
       if (checkPath(root, file.path) === 'occupied') throw Error('Unsafe torrent destination')
     }
   }
-  if (!state || f.progress >= 1) return true
+  // A prefetched video can finish before its own subtitles have been requested.
+  if (!state || selection.every(x => x.progress >= 1)) return true
   try {
     return await storage().start({ torrent: view, files, ahead, limit: quotaBytes(m.maxGB),
       active: client.torrents.map(diskView), warn: warning, close: async (hash, root) => {

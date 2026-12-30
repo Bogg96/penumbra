@@ -82,7 +82,7 @@ try {
   const bFile = '06.mkv'
   const cFile = '05.mkv'
   const exact = tree(3,5,aFile)
-  const files = [['Season 3', aFile, 17], ['Season 3', bFile, 21], ['Season 4', cFile, 41], ['Season 3', 'Game.of.Thrones.S03E05.en.srt', 81]]
+  const files = [['Season 3', aFile, 17], ['Season 3', bFile, 21], ['Season 3', '06.en.srt', 51], ['Season 4', cFile, 41], ['Season 3', 'Game.of.Thrones.S03E05.en.srt', 81]]
   for (const [season,name,n] of files) {
     fs.mkdirSync(path.join(series,season),{recursive:true})
     fs.writeFileSync(path.join(series,season,name),Buffer.alloc(n === 81 ? 256 : 512*1024,n))
@@ -114,7 +114,12 @@ try {
   assert.deepEqual(selected.subs,[tree(3,5,'Game.of.Thrones.S03E05.en.srt')])
   await run('ahead',{hash:show.hash,i:idx(bFile)})
   assert(fs.existsSync(tree(3,6,bFile)))
-  await play(show.hash,idx(bFile),tree(3,6,bFile),21)
+  for (let i=0;i<200 && !fs.readFileSync(tree(3,6,bFile)).equals(Buffer.alloc(512*1024,21));i++) await sleep(50)
+  assert(fs.readFileSync(tree(3,6,bFile)).equals(Buffer.alloc(512*1024,21)))
+  const next = await play(show.hash,idx(bFile),tree(3,6,bFile),21)
+  assert.deepEqual(next.subs,[tree(3,6,'06.en.srt')])
+  assert(manifest().find(x=>x.hash===show.hash).files.some(f=>f.selected && f.name===path.relative(dir,next.subs[0])))
+  console.log('PASS episode subtitles tracked after video prefetch')
   await play(show.hash,idx(cFile),tree(4,5,cFile),41)
   assert(!fs.existsSync(path.join(dir,path.basename(series))))
   console.log('PASS multiple seasons, subtitles, original streaming URLs, prefetch and bytes on disk')

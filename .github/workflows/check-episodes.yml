@@ -1,0 +1,15 @@
+name: Check episode search
+on:
+  push:
+    branches: [test/series-picker-1-5-1]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: node windows/probe.cjs

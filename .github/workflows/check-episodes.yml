@@ -12,4 +12,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: node windows/probe.cjs
+      - run: node --test windows/torrent-storage.test.mjs windows/torrent-search.test.js windows/episodes.test.js
+      - name: Check episode search in Windows Electron
+        shell: bash
+        run: |
+          set -euo pipefail
+          EV=$(node -p "require('./windows/package-lock.json').packages['node_modules/electron'].version")
+          curl -fsSL --retry 2 -o electron.zip "https://github.com/electron/electron/releases/download/v$EV/electron-v$EV-win32-x64.zip"
+          echo "$(cat windows/electron.sha256)  electron.zip" | sha256sum -c -
+          python -m zipfile -e electron.zip runtime
+          runtime/electron.exe windows/check-episodes.cjs
+      - name: Probe public catalog metadata without peer connections
+        run: node windows/check-catalog.cjs

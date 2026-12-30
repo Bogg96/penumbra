@@ -102,7 +102,9 @@ function searchTorrents (item, back) {
   function draw () {
     if (!started) return
     const results = rankTorrents(rows, mode.value === 'Anime', order.value, parseInt(minimum.value) || 0)
-    if (pick) results.sort((a, b) => a.coverage.tier - b.coverage.tier ||
+    if (pick) results.sort((a, b) =>
+      (order.value === 'Best match' ? Number(!!b.seeds) - Number(!!a.seeds) : 0) ||
+      a.coverage.tier - b.coverage.tier ||
       (a.coverage.tier === 2 && !pick.episode ? a.coverage.number - b.coverage.number : 0))
     const state = pending ? 'Searching…' : results.length ? 'Select a release to stream.' : rows.length ? 'Lower the seed filter.' : failed.length ? 'No matches from available sources.' : 'No results. Try a shorter title.'
     status.textContent = [pick && Episodes.code(pick.season, pick.episode), results.length ? String(results.length) + ' results' : '', state, failed.length ? 'Unavailable — ' + failed.join(', ') : ''].filter(Boolean).join(' · ')
@@ -137,7 +139,8 @@ function searchTorrents (item, back) {
       const enabled = selected.filter(s => !unavailable.has(s))
       pending = enabled.length; draw()
       await Promise.all(enabled.map(async source => {
-        for (const q of terms(source)) {
+        const queries = terms(source)
+        for (const q of queries) {
           if (sent.has(source + ':' + q)) continue
           if (!active()) return
           sent.add(source + ':' + q)
@@ -156,6 +159,7 @@ function searchTorrents (item, back) {
               if (coverage) rows.push({ ...r, coverage })
             }
           }
+          if (pick && reply.ok.length && q === queries[0]) draw()
         }
         pending--; draw()
       }))
@@ -163,7 +167,7 @@ function searchTorrents (item, back) {
     await batch(source => Episodes.queries(source, term, pick))
     if (!active() || !pick || pick.episode) return
     const tried = new Set()
-    const numbers = pick.numbers.length ? pick.numbers : [1]
+    const numbers = pick.numbers.length ? pick.numbers : [1, 2, 3]
     const gaps = () => Episodes.missing(numbers, rows, tried)
     more.search = async () => {
       const page = gaps()

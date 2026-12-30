@@ -60,3 +60,13 @@ test('1337x uses the series ID for episodes and keyword search for season packs'
   await torrentSearch('1337x', 'Orbit S02', 'tt1234567', true)
   assert.match(request.mock.calls[1].arguments[0], /knaben.*q=Orbit%20S02.*t=1337x/)
 })
+test('season tags are not anime episode numbers and explicit episode ranges include their middle', () => {
+  assert.equal(E.match('Star Season 2 [Batch]', anime).tier, 1)
+  assert.equal(E.match('Star S02 - 01-12 [720p]', anime).label, 'Episodes 1–12')
+  assert.equal(E.match('Star Seasons 01 to 03', anime).tier, 2)
+  assert.equal(E.match('Planet S02E01-S02E05', pick).tier, 1)
+})
+test('conflicting or ambiguous file matches never select an episode automatically', () => {
+  assert.equal(E.match('Show S02E01 - S03E03', pick), undefined)
+  assert.equal(E.files(files('S02E03.mkv', '03.mkv'), pick).play, null)
+})

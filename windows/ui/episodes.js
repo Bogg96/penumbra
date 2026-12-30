@@ -11,27 +11,30 @@ const Episodes = (() => {
     const s = text.replace(/_/g, ' ').replace(/\b\d{3,4}x\d{3,4}\b/gi, '')
     const explicit = /\b(?:s(?:eason)?[ .-]*(\d{1,3})[ .-]*e(?:p(?:isode)?)?[ .-]*|(\d{1,2})x)(\d{1,4})(?!\d)/i.exec(s)
     const seasons = []
-    for (const m of s.matchAll(/\bs(?:easons?)?[ .-]*(\d{1,3})(?!\d)(?:\s*(?:-|–|to|through)\s*(?:s(?:eason)?\s*)?(\d{1,3})(?!\d|p))?/gi)) {
-      seasons.push([+m[1], +(m[2] || m[1])])
-    }
+    const seasonTags = /\bs(?:easons?)?[ .-]*(\d{1,3})(?!\d)(?:\s*(?:-|–|to|through)\s*(?:s(?:eason)?\s*)?(\d{1,3})(?!\d|p|\s*[-–]\s*\d))?/gi
+    for (const m of s.matchAll(seasonTags)) seasons.push([+m[1], +(m[2] || m[1])])
     const ordinal = /\b(\d{1,2})(?:st|nd|rd|th) season\b/i.exec(s)
     if (ordinal) seasons.push([+ordinal[1], +ordinal[1]])
     if (explicit) {
       const n = +(explicit[1] || explicit[2])
       seasons.splice(0, seasons.length, [n, n])
     }
-    let ep = explicit || /\be(?:p(?:isodes?)?)?[ .-]*(\d{1,4})(?!\d)/i.exec(s)
+    // Mask season tags before looking for bare numbers in anime and numbered files.
+    const rest = explicit ? s : s.replace(seasonTags, ' ')
+    let ep = explicit || /\be(?:p(?:isodes?)?)?[ .-]*(\d{1,4})(?!\d)/i.exec(rest)
     if (!ep && (anime || file)) {
-      ep = /(?:^|\s[-–]\s*|\[)(\d{1,4})(?:v\d)?(?=\s|\]|\.|-|$)/i.exec(s)
-      if (!ep && anime && !seasons.length) ep = /\b(\d{1,4})(?=\s*[-–~]\s*\d{1,4}\b)/.exec(s)
-      if (!ep && anime) ep = /\s(\d{1,4})(?:v\d)?(?=\s+\[|$)/i.exec(s)
+      ep = /(?:^|\s[-–]\s*|\[)(\d{1,4})(?:v\d)?(?=\s|\]|\.|-|$)/i.exec(rest)
+      if (!ep && anime) ep = /\b(\d{1,4})(?=\s*[-–~]\s*\d{1,4}\b)/.exec(rest)
+      if (!ep && anime) ep = /\s(\d{1,4})(?:v\d)?(?=\s+\[|$)/i.exec(rest)
       if (ep && +ep[1] >= 1900 && +ep[1] < 2100) ep = null
     }
     const first = ep ? +(explicit ? ep[3] : ep[1]) : 0
-    const tail = ep ? s.slice(ep.index + ep[0].length) : ''
-    const end = /^\s*(?:[-–~]|to)\s*(?:e(?:p)?)?(\d{1,4})(?!\d|p|i)/i.exec(tail)
-    const last = end && +end[1] >= first && !(+end[1] >= 1900 && +end[1] < 2100) ? +end[1] : first
-    const extra = Array.from(tail.matchAll(/e(\d{1,4})(?!\d)/gi), m => +m[1])
+    const tail = ep ? rest.slice(ep.index + ep[0].length) : ''
+    const end = /^\s*(?:[-–~]|to)\s*(?:s(\d{1,3})e|e(?:p)?)?(\d{1,4})(?!\d|p|i)/i.exec(tail)
+    const stop = end && (!end[1] || +end[1] === seasons[0]?.[0]) ? +end[2] : 0
+    const last = stop >= first && !(stop >= 1900 && stop < 2100) ? stop : first
+    const extra = Array.from(tail.matchAll(/(?:s(\d{1,3})|(?<![a-z]))e(\d{1,4})(?!\d)/gi))
+      .filter(m => !m[1] || +m[1] === seasons[0]?.[0]).map(m => +m[2])
     const batch = /\b(?:complete|collection|batch|all seasons|full series|box[ .-]?set)\b/i.test(s)
     return { seasons, first, last, extra, batch }
   }
@@ -76,7 +79,7 @@ const Episodes = (() => {
     }
     options.sort((a, b) => a.m.number - b.m.number || a.f.path.localeCompare(b.f.path, undefined, { numeric: true }))
     const exact = options.filter(o => o.m.numbered && (o.m.explicit || pick.singleSeason || (pick.anime && pick.season === 1 && videos.length === 1)))
-    return { preferred: options.map(o => o.f), play: pick.episode && exact.length === 1 ? exact[0].f : null }
+    return { preferred: options.map(o => o.f), play: pick.episode && options.length === 1 && exact.length === 1 ? exact[0].f : null }
   }
 
   function queries (source, title, pick) {
@@ -86,7 +89,7 @@ const Episodes = (() => {
     const tagged = base + ' ' + code(season, episode)
     const seasonTerm = base + ' ' + code(season)
     let terms = [tagged, seasonTerm, base]
-    if (source === '1337x' && !episode) terms = [seasonTerm, base, base + ' ' + code(season, 1)]
+    if (source === '1337x' && !episode) terms = [base + ' ' + code(season, 1), seasonTerm, base]
     if (source === 'Nyaa' && anime) terms = [episode ? base + ' ' + pad(episode) : title, base, alt && baseTitle(alt)]
     return [...new Set(terms.filter(Boolean))]
   }

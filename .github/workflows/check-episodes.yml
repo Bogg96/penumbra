@@ -24,3 +24,17 @@ jobs:
           runtime/electron.exe windows/check-episodes.cjs
       - name: Probe public catalog metadata without peer connections
         run: node windows/check-catalog.cjs
+  windows:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: '22' }
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with: { path: .cache, key: "win-${{ hashFiles('windows/engine-packages.txt', 'windows/electron.sha256') }}" }
+      - run: sudo apt-get update && sudo apt-get install -y nsis gcc-mingw-w64-x86-64 zstd
+      - run: windows/build.sh out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: Penumbra-episode-search-preview, path: out/Penumbra-Setup.exe, compression-level: 0 }

@@ -83,11 +83,11 @@ function titleQuery (q) {
 }
 const normalize = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
-async function catalog1337x (q, filmId) {
-  const episode = /^(.+?)[ ._-]+s(\d{1,2})e(\d{1,3})$/i.exec(q)
+async function catalog1337x (q, catalogId) {
+  const episode = /^(.+?)[ ._-]+s(\d{1,3})e(\d{1,4})$/i.exec(q)
   const kind = episode ? 'series' : 'movie'
   const { title, year } = titleQuery(episode ? episode[1] : q)
-  let id = !episode && typeof filmId === 'string' && /^tt\d{6,10}$/.test(filmId) && filmId
+  let id = typeof catalogId === 'string' && /^tt\d{6,10}$/.test(catalogId) && catalogId
   if (!id) {
     const { metas } = JSON.parse(await read('https://v3-cinemeta.strem.io/catalog/' + kind + '/top/search=' + encodeURIComponent(title) + '.json'))
     const matches = metas.filter(m => typeof m?.name === 'string' && normalize(m.name) === normalize(title) && /^tt\d{6,10}$/.test(m.id))
@@ -105,16 +105,16 @@ async function catalog1337x (q, filmId) {
     const info = lines.at(-1)
     if (lines.length < 2 || !/⚙️?\s*1337x\s*$/i.test(info)) continue
     rows.push({ name: lines[0], hash: stream.infoHash, seeds: /👤\s*([\d,]+)/.exec(info)?.[1],
-      size: bytes(info), via: 'Torrentio' })
+      size: bytes(info), via: 'Torrentio', indexedEpisode: episode ? +episode[3] : undefined })
   }
   return rows
 }
 
-async function search1337x (q, filmId) {
+async function search1337x (q, catalogId) {
   // 1337x's HTML can be a verification page. Use attributed public metadata only.
   let failure
   try {
-    const rows = await catalog1337x(q, filmId)
+    const rows = await catalog1337x(q, catalogId)
     if (rows.length) return rows
   } catch (e) { failure = e }
   const rows = await knaben(encodeURIComponent(q), true)
@@ -122,7 +122,7 @@ async function search1337x (q, filmId) {
   return rows
 }
 
-async function torrentSearch (source, query, filmId) {
+async function torrentSearch (source, query, catalogId, series = false) {
   const q = typeof query === 'string' && query.trim()
   if (!q || q.length > 180) throw Error('Enter a title of up to 180 characters.')
   const term = encodeURIComponent(q.toWellFormed())
@@ -131,7 +131,9 @@ async function torrentSearch (source, query, filmId) {
     switch (source) {
       case 'Nyaa': rows = nyaa(await read('https://nyaa.si/?page=rss&c=1_0&f=0&s=seeders&o=desc&q=' + term)); break
       case 'APIBay': rows = bay(await read('https://apibay.org/q.php?cat=200&q=' + term)); break
-      case '1337x': rows = await search1337x(q, filmId); break
+      case '1337x':
+        rows = series && !/\bs\d{1,3}e\d{1,4}$/i.test(q) ? await knaben(term, true) : await search1337x(q, catalogId)
+        break
       case 'Knaben': rows = await knaben(term); break
       case 'Torrents-CSV': rows = csv(await read('https://torrents-csv.com/service/search?size=100&q=' + term)); break
       case 'YTS': {

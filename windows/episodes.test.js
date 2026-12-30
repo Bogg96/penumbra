@@ -1,0 +1,62 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const E = require('./ui/episodes')
+const { torrentSearch } = require('./torrent-search')
+const pick = { season: 2, episode: 3, count: 8 }
+const season = { ...pick, episode: 0 }
+const anime = { ...pick, anime: true, alt: 'Hoshi 2nd Season' }
+const files = (...paths) => paths.map((path, i) => ({ path, i }))
+
+test('series, documentary series and anime have a picker, movies do not', () => {
+  assert.ok(E.episodic({ kind: 'series', genres: ['Documentary'] }))
+  assert.ok(E.episodic({ kind: 'anime', format: 'ONA', episodes: 12 }))
+  assert.ok(!E.episodic({ kind: 'film' }))
+  assert.ok(!E.episodic({ kind: 'anime', format: 'MOVIE' }))
+  assert.equal(E.seasonOf('Hoshi 2nd Season'), 2)
+})
+test('targeted searches include broader pack queries and alternative anime names', () => {
+  assert.deepEqual(E.queries('APIBay', 'Orbit', pick), ['Orbit S02E03', 'Orbit S02', 'Orbit'])
+  assert.deepEqual(E.queries('Knaben', 'Orbit', season), ['Orbit S02', 'Orbit'])
+  assert.deepEqual(E.queries('Nyaa', 'Star Season 2', anime), ['Star 03', 'Star', 'Hoshi'])
+  assert.deepEqual(E.queries('1337x', 'Orbit', null), ['Orbit'])
+})
+test('episode search recognizes exact, multi-episode, season and complete packs', () => {
+  for (const title of ['Orbit.S02E03', 'Orbit_2x03', 'Orbit Season 2 Episode 3']) assert.equal(E.match(title, pick).tier, 0)
+  for (const title of ['Orbit S02E01-E05', 'Orbit S02E02E03', 'Orbit Season 2 Complete']) assert.equal(E.match(title, pick).tier, 1)
+  for (const title of ['Orbit S01-S04', 'Orbit Seasons 1 to 5', 'Orbit Complete Series']) assert.equal(E.match(title, pick).tier, 2)
+  for (const title of ['Orbit S02E04', 'Orbit S01E03', 'Orbit S03-S06', 'Orbit S02E04-08', 'Orbit 1080p']) assert.equal(E.match(title, pick), undefined)
+})
+test('whole season packs outrank series packs, then individual episodes', () => {
+  assert.equal(E.match('Orbit S02', season).tier, 0)
+  assert.equal(E.match('Orbit S02E01-08', season).tier, 0)
+  assert.equal(E.match('Orbit S01-S03', season).tier, 1)
+  assert.equal(E.match('Orbit S02E04', season).tier, 2)
+  assert.equal(E.match('Orbit S01E01', season), undefined)
+  assert.deepEqual(E.missing([1, 2, 3, 4, 5, 6], [{ seeds: 3, coverage: { number: 2 } }], new Set([1])), [3, 4, 5])
+})
+test('anime batches, absolute episode tags, versions and resolutions', () => {
+  assert.ok(E.match('[Group] Star - 03v2 [1080p]', anime))
+  assert.ok(E.match('[Group] Star [01-12] (1920x1080)', anime))
+  assert.ok(E.match('[Group] Star S01-S03 [Batch]', anime))
+  assert.equal(E.match('[Group] Star - 04 [1080p]', anime), undefined)
+  assert.equal(E.match('Star [06-12] Batch', anime), undefined)
+  assert.equal(E.match('Star 1920x1080', anime), undefined)
+})
+test('only one identifiable matching file can autoplay, including numbered season folders', () => {
+  const videos = files('S01/03.mkv', 'Season 2\\03.mkv', 'Season 2/04.mkv', 'S02/Orbit.S01E03.mkv')
+  assert.equal(E.files(videos, pick).play.i, 1)
+  assert.deepEqual(E.files(videos, season).preferred.map(f => f.i), [1, 2])
+  assert.equal(E.files(videos, season).play, null)
+  for (const v of [files('unknown.mkv'), files('Orbit.S03E03.mkv'), files('S02E03.mkv', 'S02E03.mp4'), files('03.mkv')]) assert.equal(E.files(v, pick).play, null)
+  assert.equal(E.files(files('Star - 03.mkv'), { ...anime, singleSeason: true }).play.i, 0)
+})
+test('1337x uses the series ID for episodes and keyword search for season packs', async t => {
+  const hash = 'a'.repeat(40)
+  const request = t.mock.method(global, 'fetch', async url => new Response(JSON.stringify(url.includes('torrentio')
+    ? { streams: [{ title: 'Orbit\n👤 80 💾 1 GB ⚙️ 1337x', infoHash: hash }] } : { hits: [] })))
+  const [r] = await torrentSearch('1337x', 'Orbit S02E03', 'tt1234567', true)
+  assert.match(request.mock.calls[0].arguments[0], /series\/tt1234567:2:3.json$/)
+  assert.equal(E.match(r.name, pick, false, r.indexedEpisode).number, 3)
+  await torrentSearch('1337x', 'Orbit S02', 'tt1234567', true)
+  assert.match(request.mock.calls[1].arguments[0], /knaben.*q=Orbit%20S02.*t=1337x/)
+})

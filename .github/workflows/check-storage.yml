@@ -1,0 +1,33 @@
+name: Check torrent storage
+on:
+  push:
+    branches: [test/torrent-storage-1-4]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: node --test windows/torrent-storage.test.mjs windows/torrent-search.test.js
+      - name: Check the storage setting in Windows Electron
+        shell: bash
+        run: |
+          set -euo pipefail
+          EV=$(node -p "require('./windows/package-lock.json').packages['node_modules/electron'].version")
+          curl -fsSL --retry 2 -o electron.zip "https://github.com/electron/electron/releases/download/v$EV/electron-v$EV-win32-x64.zip"
+          echo "$(cat windows/electron.sha256)  electron.zip" | sha256sum -c -
+          python -m zipfile -e electron.zip runtime
+          runtime/electron.exe windows/check-setting.cjs
+      - name: Test worker with local private torrent fixtures
+        working-directory: windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          cp stubs/webrtc.js node_modules/webrtc-polyfill/index.js
+          rm -rf node_modules/node-datachannel
+          node check-storage.mjs

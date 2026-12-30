@@ -149,11 +149,15 @@ body.mini #top,body.mini #btns .opt2,body.mini #title{display:none}body.mini #ct
 .releases .opt small{color:var(--dim);margin-top:.2rem}
 .releases strong{font-size:.9rem;font-variant-numeric:tabular-nums}
 .releases .ready{color:var(--flare)}
-.episodeRow,.episodeFields,.episodeRow label{display:flex;align-items:center;gap:.55rem}
-.episodeRow{margin-top:.8rem;flex-wrap:wrap;gap:1.2rem}
+.episodeFields,.episodeRow label{display:flex;align-items:center;gap:.55rem}
+.episodeRow{margin-top:.8rem}
+.episodeRow small:not(:empty){display:block;margin-top:.4rem}
 .episodeFields{min-width:0;flex:1 1 24rem;flex-wrap:wrap}
 .episodeFields label:last-of-type{min-width:12rem;flex:1}
 .episodeFields select{width:100%;min-width:0;text-overflow:ellipsis}
-.episodeFields input[type=number]{width:6.4rem}
-.episodeRow input[type=checkbox]{accent-color:var(--flare)}
+.episodeFields input[type=number]{width:6.6rem}
+.episodeFields label:first-child select{width:11.2rem}
 .releases .opt small.coverage{color:var(--flare);font-weight:600;margin:0 0 .1rem}
+.fileListAccount{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:.6rem 0}
+.fileListAccount small{flex:1 0 100%;color:var(--dim)}
+.fileListAccount input{flex:1 1 11rem}

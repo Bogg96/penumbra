@@ -1,5 +1,10 @@
 # What is new
 
+## 1.5.1
+- The Windows season menu now lists Entire show and all available seasons. Select a season to see its episodes. In standalone search, use Load seasons to find the guide.
+- Year-based guides now accept four-digit seasons. Penumbra also checks TVmaze for alternate season and episode numbers matched by title.
+- FileList (beta) is a separate, optional source. Connect with your username and API passkey for the current session. Results open on FileList in your browser.
+
 ## 1.5.0
 - In Windows torrent search, choose a season and episode for a series, anime or documentary. Pick from the episode guide or enter a number yourself.
 - Episode results include season and series packs that may contain your episode. Penumbra checks filenames when you open a result and lets you choose if the match is uncertain.

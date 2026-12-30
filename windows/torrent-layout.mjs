@@ -16,7 +16,7 @@ function component (s, max) {
 const base = s => s.split(/[\\/]/).at(-1)
 const stem = s => s.replace(/\.[^.]+$/, '')
 function fromRelease (s) {
-  return names.parse(base(s)).title.replace(/\s*\b(?:s(?:easons?)?\s*\d{1,4}(?:e\d+)?|(?:full |complete )?series pack|batch|(?:episode|ep)\s*\d+)\b.*$/i, '').trim()
+  return names.parse(base(s)).title.replace(/\s+[-–]\s+\d{1,4}(?:v\d)?(?:\s+.*)?$/i, '').replace(/\s*\b(?:s(?:easons?)?\s*\d{1,4}(?:e\d+)?|(?:full |complete )?series pack|batch|(?:episode|ep)\s*\d+)\b.*$/i, '').trim()
 }
 
 function coordinates (file, hint, single, root) {
@@ -27,7 +27,7 @@ function coordinates (file, hint, single, root) {
   let season = parsed.anime && !/\bs\d+\b/i.test(file.name) ? null : parsed.season
   let episode = parsed.episode
   for (const [i, part] of parts.entries()) {
-    const numeric = i === 0 && (hint.series || parts.length > 1 || anime)
+    const numeric = i === 0 && (hint.series || parts.length > 1 || anime || /\s[-–]\s\d{1,3}\b/.test(part))
     const tag = episodes.parse(part, anime, numeric)
     if (tag.seasons.length === 1 && tag.seasons[0][0] === tag.seasons[0][1]) season ??= tag.seasons[0][0]
     // A folder describing an episode range is a pack, not a single file.
@@ -47,7 +47,9 @@ export function destinations (torrent, hint = {}) {
   const videos = torrent.files.filter(f => names.isVideo(f.name) && !/\bsample\b/i.test(f.name))
   const first = videos[0]
   const root = torrent.name
-  const inferred = fromRelease(root) || (first && fromRelease(first.name)) || root
+  const release = fromRelease(root)
+  const video = first && fromRelease(first.name)
+  const inferred = first && episodes.parse(first.name, false).seasons.length && video ? video : release || video || root
   const display = typeof hint.title === 'string' && hint.title.trim() || inferred
   const show = component(hint.series ? episodes.baseTitle(display) : display, 80)
   const dirs = new Map()
@@ -91,7 +93,7 @@ export function checkPath (root, relative) {
   } catch (e) { if (e.code !== 'ENOENT') throw e; return false }
 }
 
-export function choosePaths (torrent, hint, saved, active = []) {
+export function choosePaths (torrent, hint, saved, active = [], owned = new Set()) {
   const root = fs.realpathSync.native(torrent.path)
   const used = new Set()
   for (const other of active) {
@@ -107,7 +109,7 @@ export function choosePaths (torrent, hint, saved, active = []) {
     let result = target
     for (let attempt = 0; ; attempt++) {
       const exists = checkPath(root, result)
-      if (!used.has(key(result)) && (!exists || (exists === 'file' && result === prior?.[i]))) break
+      if (!used.has(key(result)) && (!exists || (exists === 'file' && result === prior?.[i] && owned.has(result)))) break
       if (attempt > 1000) throw Error('Too many files with the same name')
       result = prefix + ' [' + torrent.infoHash.slice(0, 8) + '-' + (i + 1) + (attempt ? '-' + attempt : '') + ']' + ext
     }

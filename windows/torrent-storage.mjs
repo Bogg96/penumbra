@@ -75,7 +75,9 @@ export class TorrentStorage {
   }
   record (t) {
     const root = fs.realpathSync.native(t.path)
-    return this.read().find(x => x.hash === t.infoHash && samePath(x.root, root))
+    const item = this.read().find(x => x.hash === t.infoHash && samePath(x.root, root))
+    if (item) item.owned = new Set(item.files.filter(f => inspect(root, f)).map(f => f.name))
+    return item
   }
   release (t, erase = false) {
     const root = fs.realpathSync.native(t.path)
@@ -125,6 +127,7 @@ export class TorrentStorage {
       let entry = current.files.find(x => x.name === f.path)
       if (!entry) {
         entry = create(root, f, current)
+        if (!entry && torrent.layout) throw Error('Torrent destination changed. Reopen the torrent to choose a free filename.')
         if (!entry) continue // pre-existing file, never claim it
         current.files.push(entry)
       }

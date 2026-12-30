@@ -29,7 +29,7 @@ test('metadata fallback, 2x03, anime, year guides, specials and movie titles', (
   assert.deepEqual(destinations(pack('release/Video.mkv','release/English.srt'),{series:true,title:'Show',season:3,episode:5}),
     [tree('Show',3,5,'Video.mkv'),tree('Show',3,5,'English.srt')])
   for (const [file,title,s,e] of [['Orbit.2x03.mkv','Orbit',2,3],['[ABC] Example S2 - 04 [1080p].mkv','Example',2,4],
-    ['MythBusters.S2006E05.mkv','MythBusters',2006,5],['Orbit.S00E02.mkv','Orbit',0,2]]) {
+    ['MythBusters.S2006E05.mkv','MythBusters',2006,5],['Orbit.S00E02.mkv','Orbit',0,2],['Example - 05.mkv','Example',1,5]]) {
     assert.equal(destinations(pack(file))[0],tree(title,s,e,file))
   }
   assert.equal(destinations(pack('300.2006.1080p.mkv'))[0],path.join('300','300.2006.1080p.mkv'))
@@ -46,7 +46,8 @@ test('Windows names, duplicate files, other downloads and existing files do not 
   fs.mkdirSync(path.join(root,path.dirname(paths[0])),{recursive:true})
   fs.writeFileSync(path.join(root,paths[0]),'mine')
   assert.notEqual(choosePaths(torrent,hint)[0],paths[0])
-  assert.deepEqual(choosePaths(torrent,{},paths),paths)
+  assert.notEqual(choosePaths(torrent,{},paths)[0],paths[0])
+  assert.deepEqual(choosePaths(torrent,{},paths,[],new Set([paths[0]])),paths)
   const safe = choosePaths(torrent,{title:'../Foo: "Bar" ? * | < > /',season:3})[0]
   assert.equal(path.dirname(path.dirname(path.dirname(safe))), 'Foo Bar')
 })

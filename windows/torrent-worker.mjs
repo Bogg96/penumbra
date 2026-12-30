@@ -21,7 +21,7 @@ function stats () {
     const i = sel.get(t.infoHash); const f = i != null ? t.files[i] : null; const N = 200; const map = []
     if (f) { const a = f._startPiece; const n = f._endPiece - a + 1; for (let k = 0; k < N; k++) { const x = a + Math.floor(k * n / N); const y = Math.max(x + 1, a + Math.floor((k + 1) * n / N)); let h = 0; for (let p = x; p < y; p++) if (t.bitfield.get(p)) h++; map.push(+(h / (y - x)).toFixed(2)) } }
     const left = f ? f.length - f.downloaded : t.length - t.downloaded
-    return { hash: t.infoHash, name: t.name, file: f && f.name, i, progress: f ? f.progress : t.progress, done: f ? f.progress >= 1 : t.done, down: t.downloadSpeed, up: t.uploadSpeed, peers: t.numPeers, left, eta: t.downloadSpeed > 1000 ? left / t.downloadSpeed : null, map, length: f ? f.length : t.length, paused: t.paused }
+    return { hash: t.infoHash, name: t.name, file: f && f.name, folder: f && t.layout ? path.dirname(path.join(t.path, t.layout[i])) : t.path, i, progress: f ? f.progress : t.progress, done: f ? f.progress >= 1 : t.done, down: t.downloadSpeed, up: t.uploadSpeed, peers: t.numPeers, left, eta: t.downloadSpeed > 1000 ? left / t.downloadSpeed : null, map, length: f ? f.length : t.length, paused: t.paused }
   }) })
 }
 const smallSub = f => f.length < 3e6 && /\.(srt|ass|ssa|sub|idx|vtt|sup)$/i.test(f.name)
@@ -45,23 +45,35 @@ class FolderStore extends FSChunkStore {
         return
       }
       const saved = record?.layout || old?.layout
-      const layout = choosePaths(t, opts.layout || {}, saved, client.torrents)
+      const layout = choosePaths(t, opts.layout || {}, saved, client.torrents, record?.owned)
       const files = t.files.map((f, i) => ({ path: layout[i], length: f.length, offset: f.offset,
         _startPiece: f._startPiece, _endPiece: f._endPiece }))
       // A fresh mapping has no prior pieces. Avoid probing or creating folders
       // for every episode when only asking for a pack's metadata.
-      if (!saved) t._startupBitfield = Buffer.alloc(Math.ceil(t.pieces.length / 8))
-      else if (layout.some((p, i) => p !== saved[i])) t._startupBitfield = null
-      else if (old?.have) t._startupBitfield = old.have
+      if (!record?.owned.size) t._startupBitfield = Buffer.alloc(Math.ceil(t.pieces.length / 8))
+      else if (old?.have && old.layout?.every((p, i) => p === layout[i])) t._startupBitfield = old.have
+      else t._startupBitfield = null
       t.layout = layout
       t.diskFiles = files
       super(length, { ...opts, files })
+      this.torrent = t
+      this.existing = new Set(files.filter(f => record?.owned.has(f.path)).map(f => path.resolve(t.path, f.path)))
     } catch (error) {
       // WebTorrent emits metadata before accessing the disk. Stop there if
       // a destination is unsafe instead of falling back to an arbitrary path.
       t.once('metadata', () => t._destroy(error))
       super(length, opts)
     }
+  }
+
+  get (index, opts, cb) {
+    // When the resume cache expires, only probe files we actually own. Even
+    // opening a missing file for verification can otherwise create its folder.
+    if (this.torrent && !this.torrent.ready && this.chunkMap[index]?.some(x => !this.existing.has(x.file.path))) {
+      const done = typeof opts === 'function' ? opts : cb
+      return queueMicrotask(() => done(Error('Piece not downloaded')))
+    }
+    return super.get(index, opts, cb)
   }
 }
 const diskPath = (t, i) => t.layout?.[i] || t.files[i].path
@@ -99,6 +111,7 @@ async function prepare (t, f, m, ahead = false) {
       } })
   } catch (e) {
     post({ type: 'warn', error: e.message })
+    if (t.layout) throw e
     if (m.maxGB) warning()
     return !ahead
   }
@@ -135,7 +148,23 @@ const H = {
   async warm (m) { await up(m) },
   async forget (m) { fast.forget(m.state, m.hash) },
   async pause (m) { const t = await client?.get(m.hash); t?.pause(); for (const w of t?.wires || []) w.destroy?.() },
-  async remove (m) { const t = client && await client.get(m.hash); if (!t) return; if (state && m.explicit && !m.erase) storage().release(t); m.erase ? fast.forget(state, t.infoHash) : fast.keep(state, t); const view = diskView(t); await closeStore(t.infoHash, !!m.erase && !t.layout); if (state && m.erase && m.explicit) storage().release(view, !!view.layout); if (m.erase && !view.layout) { try { const p = path.join(t.path, t.name); if (path.dirname(p) === path.resolve(t.path) && fs.existsSync(p)) fs.rmdirSync(p) } catch {} } },
+  async remove (m) {
+    const t = client && await client.get(m.hash)
+    if (!t) return
+    const view = diskView(t)
+    if (m.erase) fast.forget(state, t.infoHash)
+    else fast.keep(state, t)
+    // Mapped files can share a directory with other releases and user files.
+    // Let the ownership ledger do any unlinking after the handles close.
+    await closeStore(t.infoHash, !!m.erase && !view.layout)
+    if (state && m.explicit) storage().release(view, !!(m.erase && view.layout))
+    if (m.erase && !view.layout) {
+      try {
+        const p = path.join(t.path, t.name)
+        if (path.dirname(p) === path.resolve(t.path)) fs.rmdirSync(p)
+      } catch {}
+    }
+  },
   async limit (m) { client?.throttleUpload(m.up ? m.up * 1024 : -1) }
 }
 // Serialize file selection and removal. Peer discovery can take 90 seconds

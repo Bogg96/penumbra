@@ -16,6 +16,7 @@ let worker, seq = 0, warned = false
 const launch = () => {
   worker = fork('./torrent-worker.mjs')
   worker.on('message', m => {
+    if (m.type === 'warn' && m.error.includes('destination changed')) return
     if (m.type === 'warn' || m.type === 'storage-warning') { console.log(m); warned = true }
   })
 }
@@ -124,6 +125,11 @@ try {
   assert.equal(resume.hash,show.hash)
   await play(show.hash,idx(aFile),exact,17)
   console.log('PASS resume from saved hash and layout without a peer')
+  await run('remove',{hash:show.hash})
+  await run('forget',{hash:show.hash})
+  await run('add',{src:pack})
+  await play(show.hash,idx(aFile),exact,17)
+  console.log('PASS saved paths and verification without fast resume metadata')
   const single = path.join(tmp,'video.mkv')
   fs.writeFileSync(single,Buffer.alloc(512*1024,65))
   const one = await run('add',{src:await local(single,'standalone'),peer,layout:{series:true,title,season:3,episode:5}})
@@ -137,6 +143,32 @@ try {
   await run('remove',{hash:one.hash,explicit:true,erase:false})
   assert(fs.existsSync(tree(3,5,'video.mkv')))
   console.log('PASS individual episode, shared folders, erase and keep')
+  const old = path.join(tmp,'Old.Show.S02E01.mkv')
+  fs.writeFileSync(old,Buffer.alloc(512*1024,73))
+  const legacy = await run('add',{src:await local(old,'legacy')})
+  await run('remove',{hash:legacy.hash})
+  const cache = path.join(state,legacy.hash+'.json')
+  const saved = JSON.parse(fs.readFileSync(cache))
+  delete saved.layout
+  delete saved.have
+  fs.writeFileSync(cache,JSON.stringify(saved))
+  const originalPath = path.join(dir,path.basename(old))
+  fs.copyFileSync(old,originalPath)
+  await run('add',{src:legacy.hash,layout:{title:'Old Show',series:true}})
+  await play(legacy.hash,0,originalPath,73)
+  assert(!fs.existsSync(path.join(dir,'Old Show')))
+  console.log('PASS pre-upgrade torrent stayed in place')
+  const collision = path.join(tmp,'Other.Show.S05E02.mkv')
+  fs.writeFileSync(collision,Buffer.alloc(512*1024,74))
+  const input = await local(collision,'collision')
+  const dest = path.join(dir,'Other Show','Season 5','Episode 2',path.basename(collision))
+  const check = await run('add',{src:input,peer})
+  fs.mkdirSync(path.dirname(dest),{recursive:true})
+  fs.writeFileSync(dest,'mine')
+  await assert.rejects(run('play',{hash:check.hash,i:0}), /destination changed/)
+  await run('remove',{hash:check.hash,explicit:true,erase:true})
+  assert.equal(fs.readFileSync(dest,'utf8'),'mine')
+  console.log('PASS protected user file created after fetching metadata')
   assert(!warned)
 } finally {
   if (worker?.exitCode == null && worker && !worker.killed) await stop()

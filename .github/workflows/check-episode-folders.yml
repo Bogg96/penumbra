@@ -24,3 +24,11 @@ jobs:
           cp stubs/webrtc.js node_modules/webrtc-polyfill/index.js
           rm -rf node_modules/node-datachannel
           node check-storage.mjs
+      - name: Check search and folder information in Windows Electron
+        run: |
+          set -euo pipefail
+          EV=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")
+          curl -fsSL --retry 2 -o electron.zip "https://github.com/electron/electron/releases/download/v$EV/electron-v$EV-win32-x64.zip"
+          echo "$(cat electron.sha256)  electron.zip" | sha256sum -c -
+          python -m zipfile -e electron.zip runtime
+          runtime/electron.exe check-episodes.cjs

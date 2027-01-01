@@ -31,6 +31,7 @@ jobs:
         with: { node-version: '22' }
       - name: Boot phone and build test APK
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           sudo chmod 666 /dev/kvm
           sdkmanager "system-images;android-33;google_apis;x86_64" "emulator" >/dev/null
           echo no | avdmanager create avd -n phone -k "system-images;android-33;google_apis;x86_64" --device pixel_5
@@ -46,7 +47,7 @@ jobs:
           sleep 4
           python3 android/test-phone.py
       - if: failure()
-        run: adb logcat -d -b crash | tail -80
+        run: $ANDROID_HOME/platform-tools/adb logcat -d -b crash | tail -80
   windows:
     runs-on: ubuntu-latest
     steps:

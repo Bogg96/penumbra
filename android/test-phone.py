@@ -35,3 +35,18 @@ find('Continue where I stopped',True)
 find('Seek step (seconds)',True)
 find('Apply',True)
 print('Phone navigation, rotation and touch settings passed')
+
+shell('appops','set','app.penumbra.tv','MANAGE_EXTERNAL_STORAGE','allow')
+shell('screenrecord','--size','480x800','--time-limit','4','/sdcard/Movies/Rotation.mp4')
+shell('am','start','-W','-a','android.intent.action.VIEW','-d','file:///sdcard/Movies/Rotation.mp4','-t','video/mp4','-n','app.penumbra.tv/.MainActivity')
+time.sleep(3)
+for n in [0,1,0]:
+    shell('settings','put','system','user_rotation',n)
+    time.sleep(2)
+    activities=shell('dumpsys','activity','activities')
+    assert any('ResumedActivity' in line and 'PlayerActivity' in line for line in activities.splitlines()),activities[:600]
+    shell('uiautomator','dump','/sdcard/test.xml')
+    root=ET.fromstring(shell('cat','/sdcard/test.xml'))
+    x,y,r,b=map(int,re.findall(r'\d+',root.find('node').get('bounds')))
+    assert (r-x>b-y)==bool(n),(r,b)
+print('Player rotated in both directions')

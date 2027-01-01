@@ -104,7 +104,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     bar.setOnTouchListener { v,e -> if(e.action == MotionEvent.ACTION_UP && dur>0) { val target=dur*(e.x/v.width).coerceIn(0f,1f); tell { it.command(arrayOf("seek",target.toString(),"absolute")) }; later() }; true }
     ctl = col(this) {
       background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xE8000000.toInt(), 0)); setPadding(dp(14), dp(36), dp(14), dp(18))
-      addView(row(context) { addView(time); addView(bar, lp(0, dp(6), 1f, l = dp(16), r = dp(16))); addView(remain) }); addView(android.widget.HorizontalScrollView(context).apply { addView(buttons) }, lp(FILL, WRAP, t = dp(16)))
+      addView(row(context) { addView(time); addView(FrameLayout(context).apply { addView(bar,FrameLayout.LayoutParams(FILL,dp(6),Gravity.CENTER)); setOnTouchListener { _,e -> bar.dispatchTouchEvent(e) } }, lp(0, dp(40), 1f, l = dp(12), r = dp(12))); addView(remain) }); addView(android.widget.HorizontalScrollView(context).apply { addView(buttons) }, lp(FILL, WRAP, t = dp(16)))
     }
     side = ScrollView(this).apply { setBackgroundColor(0xF411141A.toInt()); isVerticalScrollBarEnabled = false; visibility = View.GONE; setPadding(dp(16), dp(26), dp(16), dp(20)); clipToPadding = false }
     skipBox = row(this) { visibility = View.GONE }
@@ -304,10 +304,16 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     try { if (Build.VERSION.SDK_INT >= 31) s.setFrameRate(fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS) else s.setFrameRate(fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) } catch (e: Exception) { Log.w(TAG, "frame rate", e) }
   }
   private fun applyPicture() {
-    for(key in listOf("tone-mapping","scale","dscale","deinterlace")) set(key,Settings.s(key))
+    for(key in listOf("tone-mapping","gamut-mapping-mode","scale","dscale","deinterlace")) set(key,Settings.s(key))
     set("deband",if(Settings.b("deband")) "yes" else "no")
     val a = "Anime4K_"; val ds = listOf(a + "AutoDownscalePre_x2", a + "AutoDownscalePre_x4"); val l = ArrayList<String>()
+    if(Settings.b("denoise")) l+="nlmeans"
     when (Settings.s("anime")) {
+      "off" -> when(Settings.s("enhance")) {
+        "film" -> { l+="FSRCNNX_x2_8-0-4-1"; l+="adaptive-sharpen" }
+        "artcnn" -> l+="ArtCNN_C4F16"
+        "artcnnds" -> l+="ArtCNN_C4F16_DS"
+      }
       "fast" -> { l += a + "Clamp_Highlights"; l += a + "Restore_CNN_S"; l += a + "Upscale_CNN_x2_S" }
       "good" -> { l += a + "Clamp_Highlights"; l += a + "Restore_CNN_M"; l += a + "Upscale_CNN_x2_M"; l += ds; l += a + "Upscale_CNN_x2_S" }
       "best" -> { l += a + "Clamp_Highlights"; l += a + "Restore_CNN_VL"; l += a + "Upscale_CNN_x2_VL"; l += ds; l += a + "Upscale_CNN_x2_M" }

@@ -96,9 +96,10 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     name = text("", 25f, Color.WHITE, Ui.wide, 1); info = text("", 15f, Ui.DIM, lines = 1); time = text("0:00", 15.5f, Color.WHITE); remain = text("", 15.5f, Ui.DIM); bar = Bar(this)
     header = col(this) { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xD0000000.toInt(), 0)); setPadding(dp(48), dp(32), dp(48), dp(50)); addView(name); addView(info, lp(FILL, WRAP, t = dp(5))) }
     buttons = row(this)
+    bar.setOnTouchListener { v,e -> if(e.action == MotionEvent.ACTION_UP && dur>0) { val target=dur*(e.x/v.width).coerceIn(0f,1f); tell { it.command(arrayOf("seek",target.toString(),"absolute")) }; later() }; true }
     ctl = col(this) {
-      background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xE8000000.toInt(), 0)); setPadding(dp(48), dp(70), dp(48), dp(30))
-      addView(row(context) { addView(time); addView(bar, lp(0, dp(6), 1f, l = dp(16), r = dp(16))); addView(remain) }); addView(buttons, lp(FILL, WRAP, t = dp(16)))
+      background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xE8000000.toInt(), 0)); setPadding(dp(14), dp(36), dp(14), dp(18))
+      addView(row(context) { addView(time); addView(bar, lp(0, dp(6), 1f, l = dp(16), r = dp(16))); addView(remain) }); addView(android.widget.HorizontalScrollView(context).apply { addView(buttons) }, lp(FILL, WRAP, t = dp(16)))
     }
     side = ScrollView(this).apply { setBackgroundColor(0xF411141A.toInt()); isVerticalScrollBarEnabled = false; visibility = View.GONE; setPadding(dp(16), dp(26), dp(16), dp(20)); clipToPadding = false }
     skipBox = row(this) { visibility = View.GONE }
@@ -163,7 +164,9 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     siblings = if (item.key.startsWith("/")) File(item.key).parentFile?.let { Files.list(it).second } ?: emptyList() else emptyList()
   }
   override fun onStop() { save(); pause(true); super.onStop() }
+  private val sender by lazy { TvSender(this) }
   override fun onDestroy() {
+    sender.close()
     for (j in listOf(nextJob, autoJob, hideJob, seekJob)) j?.cancel(); val m = mpv; mpv = null
     val t = isFinishing && ::item.isInitialized && item.torrent != null; val me = this
     // Closing the engine can take a second on a slow box, so the screen does not wait for it.
@@ -327,6 +330,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     val had = buttons.focusedChild?.tag; buttons.removeAllViews()
     fun add(tag: String, s: String, i: Int, on: Boolean = false, f: () -> Unit) { val p = pill(s, i, on) { f(); later() }; p.tag = tag; if (s.isEmpty()) p.contentDescription = tag; buttons.addView(p, lp(WRAP, WRAP, r = dp(10))) }
     add("Play or pause", "", if (paused) R.drawable.i_play else R.drawable.i_pause) { toggle() }
+    add("cast", "Play on TV", R.drawable.i_link) { sender.choose(item.url,item.title,item.name) { pause(true) } }
     if (next(-1) != null) add("Previous", "", R.drawable.i_prev) { next(-1)?.let { play(it.first) } }; if (next() != null) add("Next", "", R.drawable.i_next) { next()?.let { play(it.first) } }
     here?.let { h -> add("skip", "Skip ${h.kind}", R.drawable.i_next, true) { skip(h); hide() } }
     add("subs", "Subtitles", R.drawable.i_subs) { panel("subs") }; add("sound", "Sound", R.drawable.i_audio) { panel("sound") }; add("picture", "Picture", R.drawable.i_picture) { panel("picture") }

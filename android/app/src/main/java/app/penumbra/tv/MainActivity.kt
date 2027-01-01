@@ -42,11 +42,13 @@ class MainActivity : Activity() {
 
   override fun onCreate(b: Bundle?) {
     super.onCreate(b)
+    val compact = resources.configuration.smallestScreenWidthDp < 600
+    if (compact) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     list = RecyclerView(this).apply { layoutManager = LinearLayoutManager(context); adapter = rows; itemAnimator = null; clipToPadding = false; setPadding(0, dp(6), 0, dp(40)); descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS }
-    wall = RecyclerView(this).apply { layoutManager = GridLayoutManager(context, 5); adapter = posters; itemAnimator = null; clipToPadding = false; setPadding(0, dp(4), 0, dp(40)); visibility = View.GONE; descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS }; filters = col(this) { visibility = View.GONE; setPadding(dp(7), 0, 0, dp(10)) }
+    wall = RecyclerView(this).apply { layoutManager = GridLayoutManager(context, if (compact) 3 else 5); adapter = posters; itemAnimator = null; clipToPadding = false; setPadding(0, dp(4), 0, dp(40)); visibility = View.GONE; descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS }; filters = col(this) { visibility = View.GONE; setPadding(dp(7), 0, 0, dp(10)) }
     empty = text("", 17f, Ui.DIM).apply { setPadding(dp(14), dp(20), dp(40), 0) }
     rail = col(this) { setBackgroundColor(Color.parseColor("#07090C")); setPadding(dp(18), dp(30), dp(14), dp(24)) }; head = row(this) { setPadding(dp(14), 0, 0, dp(8)) }
-    setContentView(LinearLayout(this).apply { setBackgroundColor(Color.BLACK); addView(rail, lp(dp(250), FILL)); addView(col(context) { setPadding(dp(26), dp(30), dp(40), 0); addView(head, lp(FILL, dp(52))); addView(filters); addView(empty); addView(list, lp(FILL, 0, 1f)); addView(wall, lp(FILL, 0, 1f)) }, lp(0, FILL, 1f)) })
+    setContentView(LinearLayout(this).apply { setBackgroundColor(Color.BLACK); addView(android.widget.ScrollView(context).apply { isFillViewport=true; addView(rail) }, lp(dp(if(compact) 185 else 250), FILL)); addView(col(context) { setPadding(dp(10), dp(12), dp(10), 0); addView(head, lp(FILL, dp(52))); addView(filters); addView(empty); addView(list, lp(FILL, 0, 1f)); addView(wall, lp(FILL, 0, 1f)) }, lp(0, FILL, 1f)) })
     if (b == null && !Settings.b("keepTorrents")) Thread { App.torrents.wipe() }.start() // left over if the TV was switched off while watching
     App.updater.listeners += onUpdate; drawRail(); open("recent"); if (b == null) incoming(intent)
     if (Settings.b("updates")) App.scope.launch { try { App.updater.check() } catch (e: Exception) { Log.i(TAG, "update check: ${e.message}") } }

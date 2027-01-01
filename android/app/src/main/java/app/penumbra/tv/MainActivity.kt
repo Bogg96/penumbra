@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     add("discover", "Discover", R.drawable.i_star) { open("discover") }; add("watched", "Watched", R.drawable.i_check) { open("watched") }
     for (p in Files.places(this)) add(p.path.path, p.name, p.icon) { withStorage { root = p.path; openDir(p.path) } }
     App.torrents.kept()?.let { k -> add(k.path, "Downloaded torrents", R.drawable.i_magnet) { root = k; openDir(k) } }
+    add("torrentSearch", "Search torrents", R.drawable.i_magnet) { searchIndex() }
     add("link", "Link or torrent", R.drawable.i_link) { askLink() }; add("phone", "Send from phone", R.drawable.i_phone) { sendFromPhone() }
     rail.addView(View(this), lp(1, 0, 1f)); val u = App.updater; if (u.version != null) add("update", if (u.progress >= 0) "Downloading ${u.progress}%" else "Update to ${u.version}", R.drawable.i_down) { askUpdate() }
     add("settings", "Settings", R.drawable.i_gear) { open("settings") }
@@ -152,6 +153,33 @@ class MainActivity : Activity() {
         else try { val fd = contentResolver.openFileDescriptor(u, "r")!!.detachFd(); val n = u.lastPathSegment?.substringAfterLast('/') ?: "Video"; start(PlayItem(u.toString(), "fd://$fd", n, n, "")) } catch (_: Exception) { toast("This video could not be opened") } }
   }
   private fun warm() { App.scope.launch(Dispatchers.IO) { App.torrents.warm() } }
+  private fun searchIndex() {
+    val input = EditText(this).apply { hint = "Title or episode"; setSingleLine() }
+    val sources = arrayOf("Nyaa","APIBay","1337x","Knaben","Torrents-CSV","YTS")
+    android.app.AlertDialog.Builder(this).setTitle("Search torrents").setView(input)
+      .setPositiveButton("Choose source") { _,_ ->
+        val query = input.text.toString().trim()
+        if (query.isNotEmpty()) android.app.AlertDialog.Builder(this)
+          .setTitle("Send query to…").setItems(sources) { _,index ->
+            toast("Searching " + sources[index])
+            App.scope.launch {
+              try {
+                val results = Core.torrents(sources[index],query)
+                if (isFinishing || isDestroyed) return@launch
+                val rows = List(results.length()) { results.getJSONObject(it) }.sortedByDescending { it.optInt("seeds") }
+                if (rows.isEmpty()) toast("No results") else {
+                  val labels = rows.map { it.optInt("seeds").toString() + " seeds · " + bytes(it.optLong("size")) + "\\n" + it.getString("name") }
+                  android.app.AlertDialog.Builder(this@MainActivity).setTitle(sources[index])
+                    .setItems(labels.toTypedArray()) { _,i ->
+                      val r = rows[i]
+                      torrent("magnet:?xt=urn:btih:" + r.getString("hash") + "&dn=" + Uri.encode(r.getString("name")))
+                    }.show()
+                }
+              } catch(e:Exception) { if (!isDestroyed) toast(e.message ?: "Search failed") }
+            }
+          }.show()
+      }.setNegativeButton("Cancel",null).show()
+  }
   private fun askLink() {
     warm()
     val e = EditText(this).apply { hint = "magnet:?xt=…  or  https://…"; setTextColor(Color.WHITE); setHintTextColor(Ui.DIM); textSize = 16f; background = Ui.round(Ui.RAISE, dp(6).toFloat()); setPadding(dp(14), dp(12), dp(14), dp(12)); maxLines = 3; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_GO }

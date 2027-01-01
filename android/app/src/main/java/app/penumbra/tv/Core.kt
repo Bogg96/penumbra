@@ -55,6 +55,7 @@ object Core {
     if (need.isNotEmpty()) { try { val r = call("labels", JSONArray(need)) as JSONArray; need.forEachIndexed { i, n -> val x = r.getJSONObject(i); val t = x.getJSONArray("tags"); cache[n] = Label(x.getString("title"), x.getString("sub"), List(t.length()) { j -> t.getString(j) }, if (x.isNull("season")) null else x.getInt("season"), if (x.isNull("episode")) null else x.getInt("episode")) } } catch (e: Exception) { android.util.Log.w(TAG, "names", e) } }
     return names.map { cache[it] ?: Label(it, "", emptyList(), null, null) }
   }
+  suspend fun torrents(source:String, query:String) = call("torrentSearch",source,query) as JSONArray
   suspend fun discover(o: JSONObject): JSONObject = call("discover", o) as JSONObject
   suspend fun full(i: JSONObject): JSONObject = call("full", i) as JSONObject
   suspend fun genres(): JSONObject = call("genres") as JSONObject

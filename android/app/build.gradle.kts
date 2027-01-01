@@ -18,7 +18,6 @@ android {
 }
 kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
 dependencies {
-  implementation("org.nanohttpd:nanohttpd:2.3.1")
   implementation("dev.jdtech.mpv:libmpv:1.1.0")
   implementation("org.libtorrent4j:libtorrent4j:2.1.0-39")
   implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39")

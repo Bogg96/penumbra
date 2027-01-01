@@ -4,7 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.net.wifi.WifiManager
 import android.text.TextUtils.htmlEncode
-import fi.iki.elonen.NanoHTTPD
+import java.util.concurrent.ConcurrentHashMap
 import java.io.*
 import java.net.*
 import java.util.UUID
@@ -85,42 +85,91 @@ private fun discover(a:Activity):List<Renderer> {
 }
 
 // Only the selected renderer can read this single random URL.
-private class Relay(host:String,val peer:String,val source:String,val mime:String):NanoHTTPD(host,0) {
+private class Relay(host:String,val peer:String,val source:String,val mime:String) {
     val path="/"+UUID.randomUUID()
-    override fun serve(s:IHTTPSession):Response {
-        if(s.remoteIpAddress!=peer || s.uri!=path || s.method !in listOf(Method.GET,Method.HEAD))
-            return newFixedLengthResponse(Response.Status.NOT_FOUND,"text/plain","")
-        val range=s.headers["range"]
-        val response=if(source.startsWith("/")) {
-            val file=File(source)
-            val size=file.length()
-            val match=range?.let { Regex("bytes=([0-9]*)-([0-9]*)").matchEntire(it) }
-            val end=match?.groupValues?.get(2)?.toLongOrNull()
-            val start=match?.groupValues?.get(1)?.toLongOrNull() ?: (size-(end?:size)).coerceAtLeast(0)
-            val last=if(match?.groupValues?.get(1).isNullOrEmpty()) size-1 else minOf(end?:size,size-1)
-            if(start>last) return newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE,"text/plain","").apply { addHeader("Content-Range","bytes */$size") }
-            val input=FileInputStream(file)
-            input.channel.position(start)
-            newFixedLengthResponse(if(match==null) Response.Status.OK else Response.Status.PARTIAL_CONTENT,mime,input,last-start+1).apply {
-                if(match!=null) addHeader("Content-Range","bytes $start-$last/$size")
+    private val listener=ServerSocket(0,8,InetAddress.getByName(host))
+    val listeningPort get()=listener.localPort
+    private val clients=ConcurrentHashMap.newKeySet<Socket>()
+    private val pool=Executors.newFixedThreadPool(5)
+    fun start() {
+        pool.execute {
+            while(!listener.isClosed) {
+                val client=try { listener.accept() } catch (_:IOException) { break }
+                if(client.inetAddress.hostAddress!=peer || clients.size>=4) { client.close(); continue }
+                clients.add(client)
+                try {
+                    pool.execute {
+                        try { client.use { serve(it) } } catch (_:IOException) {}
+                        finally { clients.remove(client) }
+                    }
+                } catch (_:java.util.concurrent.RejectedExecutionException) { client.close() }
+            }
+        }
+    }
+    fun stop() {
+        listener.close()
+        clients.forEach { runCatching { it.close() } }
+        pool.shutdownNow()
+    }
+    private fun serve(client:Socket) {
+        client.soTimeout=8000
+        val input=client.getInputStream().buffered()
+        val header=StringBuilder()
+        while(!header.endsWith("\r\n\r\n")) {
+            val b=input.read()
+            if(b<0 || header.length>=16384) return
+            header.append(b.toChar())
+        }
+        val lines=header.toString().lines()
+        val request=lines.first().split(" ")
+        val method=request.first()
+        if(method !in listOf("GET","HEAD") || request.getOrNull(1)!=path) return
+        val range=lines.firstOrNull { it.startsWith("Range:",true) }?.substringAfter(':')?.trim()
+        val output=client.getOutputStream()
+        fun reply(code:Int,len:Long,span:String?=null) {
+            val status=when(code) { 200->"OK"; 206->"Partial Content"; else->"Error" }
+            val headers=buildString {
+                append("HTTP/1.1 $code $status\r\nContent-Type: $mime\r\nConnection: close\r\n")
+                append("Accept-Ranges: bytes\r\ntransferMode.dlna.org: Streaming\r\n")
+                if(len>=0) append("Content-Length: $len\r\n")
+                if(span!=null) append("Content-Range: $span\r\n")
+                append("\r\n")
+            }
+            output.write(headers.toByteArray())
+        }
+        if(source.startsWith("/")) {
+            FileInputStream(source).use { file ->
+                val size=file.channel.size()
+                val match=range?.let { Regex("bytes=([0-9]*)-([0-9]*)").matchEntire(it) }
+                val end=match?.groupValues?.get(2)?.toLongOrNull()
+                val start=match?.groupValues?.get(1)?.toLongOrNull() ?: (size-(end?:size)).coerceAtLeast(0)
+                val last=if(match?.groupValues?.get(1).isNullOrEmpty()) size-1 else minOf(end?:size,size-1)
+                if(start>last) { reply(416,0,"bytes */$size"); return }
+                var left=last-start+1
+                if(match==null) reply(200,left) else reply(206,left,"bytes $start-$last/$size")
+                if(method=="HEAD") return
+                file.channel.position(start)
+                val buf=ByteArray(65536)
+                while(left>0) {
+                    val n=file.read(buf,0,minOf(left,65536L).toInt())
+                    if(n<0) break
+                    output.write(buf,0,n)
+                    left-=n
+                }
             }
         } else {
             val c=URL(source).openConnection() as HttpURLConnection
-            c.connectTimeout=8000
-            c.readTimeout=60000
-            c.requestMethod=s.method.name
-            if(range!=null) c.setRequestProperty("Range",range)
-            if(c.responseCode !in listOf(200,206)) { c.disconnect(); return newFixedLengthResponse(Response.Status.INTERNAL_ERROR,"text/plain","") }
-            val input=c.inputStream
-            val status=if(c.responseCode==206) Response.Status.PARTIAL_CONTENT else Response.Status.OK
-            val len=c.contentLengthLong
-            (if(len>=0) newFixedLengthResponse(status,mime,input,len) else newChunkedResponse(status,mime,input)).apply {
-                c.getHeaderField("Content-Range")?.let { addHeader("Content-Range",it) }
-            }
+            try {
+                c.connectTimeout=8000
+                c.readTimeout=60000
+                c.requestMethod=method
+                c.setRequestProperty("Accept-Encoding","identity")
+                if(range!=null && range.matches(Regex("bytes=[0-9]*-[0-9]*"))) c.setRequestProperty("Range",range)
+                if(c.responseCode !in listOf(200,206)) { reply(502,0); return }
+                reply(c.responseCode,c.contentLengthLong,c.getHeaderField("Content-Range"))
+                if(method=="GET") c.inputStream.use { it.copyTo(output,65536) }
+            } finally { c.disconnect() }
         }
-        response.addHeader("Accept-Ranges","bytes")
-        response.addHeader("transferMode.dlna.org","Streaming")
-        return response
     }
 }
 

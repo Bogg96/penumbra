@@ -60,6 +60,11 @@ async function read (url, headers, showLookup = false) {
       const why = { 403: 'Access denied', 429: 'Rate limited', 451: 'Unavailable in this region' }
       throw new IndexError(why[r.status] || 'HTTP ' + r.status)
     }
+    // Android QuickJS exposes a buffered response instead of a ReadableStream.
+    if (!r.body && typeof r.arrayBuffer === 'function') {
+      if ((await r.arrayBuffer()).byteLength > 2 ** 21) throw new IndexError('Response too large')
+      return await r.text()
+    }
     const chunks = []; let length = 0
     for await (const chunk of r.body) {
       length += chunk.length
@@ -132,7 +137,7 @@ async function search1337x (q, catalogId) {
 async function torrentSearch (source, query, catalogId, series = false) {
   const q = typeof query === 'string' && query.trim()
   if (!q || q.length > 180) throw Error('Enter a title of up to 180 characters.')
-  const term = encodeURIComponent(q.toWellFormed())
+  const term = encodeURIComponent(typeof q.toWellFormed === 'function' ? q.toWellFormed() : q)
   let rows
   try {
     switch (source) {

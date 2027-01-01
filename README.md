@@ -2,6 +2,14 @@
 
 A video player for Windows and Android TV. Playback runs on [mpv](https://mpv.io), with settings you can see instead of shortcuts you have to remember.
 
+## Android phone and tablet preview
+
+Install Penumbra-Android.apk from the Android preview under Releases. Requires Android 8 or later and ARM. This shares the TV app's package and signing identity. Phones use landscape navigation. Swipe the sidebar and playback controls to see more options. Tap the timeline to seek.
+
+Choose Search torrents and select a public source. The chosen search may contact additional services for title matching and fallback (1337x uses Cinemeta, Torrentio and Knaben). Select a result to open the magnet. Use only material you have permission to share.
+
+For Play on TV, connect both devices to the same trusted Wi-Fi. Open a file through the app or a direct video link, tap the video, choose Play on TV and select a DLNA renderer. Keep the player open. Tap Play on TV again for remote controls. Closing the player ends the relay. The TV receives the original media over local HTTP. TV format support applies. Phone shaders and external subtitle overlays do not travel with it. Chromecast-only receivers are unsupported.
+
 ## Install
 
 | | |

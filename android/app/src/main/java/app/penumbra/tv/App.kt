@@ -31,7 +31,7 @@ object Settings {
   private val DEF = mapOf<String, Any>(
     "hdr" to "tv", "sdrLook" to false, "anime" to "off", "vibrance" to 0.0, "sharpness" to 0.0, "saturation" to 0, "contrast" to 0, "brightness" to 0, "gamma" to 0, "black" to 0.0,
     "subLangs" to "ro,en", "subAuto" to true, "subSize" to 45, "subPos" to 100, "subColor" to "#DDDDDD", "subBox" to false,
-    "matchRate" to true, "hwdec" to true, "passthrough" to false, "night" to false, "fill" to false, "resume" to true, "autoNext" to true, "updates" to true, "keepTorrents" to false, "upload" to 500, "seek" to 10,
+    "matchRate" to true, "hwdec" to true, "passthrough" to false, "night" to false, "fill" to false, "resume" to true, "autoNext" to true, "updates" to true, "keepTorrents" to false, "upload" to 500, "seek" to 5, "bold" to false, "overrideAss" to false, "subFont" to "sans-serif", "audioLang" to "", "volume" to 100, "deband" to false, "scale" to "ewa_lanczossharp", "dscale" to "mitchell", "tone-mapping" to "spline", "deinterlace" to "auto", "tapPause" to false, "opensubtitles" to true, "gestdown" to true, "yify" to false, "subdl" to true, "subsro" to true, "key_subdl" to "", "key_subsro" to "",
     // Anime has its own picture settings: `look` says which ones are in use, the other set waits in lookFilm or lookAnime. `shows` is what was corrected by hand.
     "skip" to "button", "tick" to true, "animeAuto" to true, "animeSound" to "ja", "look" to "film", "lookFilm" to "", "lookAnime" to "", "shows" to "{}")
   private lateinit var file: File; private var o = JSONObject()
@@ -82,6 +82,26 @@ object Seen {
   fun load(c: Context) { file = File(c.filesDir, "list.json"); try { val o = JSONObject(file.readText()); o.getJSONObject("items").let { m -> for (k in m.keys()) items[k] = m.getJSONObject(k) }; o.getJSONObject("no").let { m -> for (k in m.keys()) no[k] = m.getString(k) }; imported = o.optBoolean("imported") } catch (_: Exception) { } }
   private fun save() = write(file, JSONObject().put("items", JSONObject(items as Map<*, *>)).put("no", JSONObject(no as Map<*, *>)).put("imported", imported).toString())
   fun all(): List<JSONObject> = items.values.sortedByDescending { it.optLong("when") }
+  fun portable() = JSONObject().put("format","penumbra-lists").put("version",1)
+    .put("items",JSONObject(items as Map<*,*>)).put("no",JSONObject(no as Map<*,*>)).toString()
+
+  suspend fun restore(raw:String) {
+    val source=JSONObject(raw)
+    val before=portable()
+    val merged=Core.mergeLists(JSONObject(before),source)
+    check(before==portable()) { "Lists changed during import. Please try again." }
+    val m=merged.getJSONObject("items")
+    val n=merged.getJSONObject("no")
+    val nextItems=LinkedHashMap<String,JSONObject>()
+    val nextNo=LinkedHashMap<String,String>()
+    for(k in m.keys()) nextItems[k]=m.getJSONObject(k)
+    for(k in n.keys()) nextNo[k]=n.getString(k)
+    val temp=File(file.path+".import")
+    temp.writeText(merged.put("imported",imported).toString())
+    check(temp.renameTo(file)) { "Could not save lists" }
+    items=nextItems
+    no=nextNo
+  }
   fun hidden(): List<String> = no.keys.toList()
   fun state(id: String): String = items[id]?.optString("state") ?: if (id in no) "no" else ""
   private fun put(i: JSONObject, state: String, season: Any? = null, episode: Any? = null, at: Long = System.currentTimeMillis(), by: String = "hand"): Boolean {

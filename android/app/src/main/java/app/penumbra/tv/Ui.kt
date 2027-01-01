@@ -40,7 +40,7 @@ fun Context.toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
 /** One line in a list: icon, title, small text, and a value on the right. */
 class RowView(c: Context) : LinearLayout(c) {
-  private val ic = c.icon(R.drawable.i_film); private val a = c.text("", 17f, lines = 1); private val b = c.text("", 13.5f, Ui.DIM, lines = 3); private val v = c.text("", 15f, Ui.FLARE, lines = 1); private val bar = Bar(c); private val sw = Switch(c)
+  private val ic = c.icon(R.drawable.i_film); private val a = c.text("", 16f, lines = 3); private val b = c.text("", 13.5f, Ui.DIM, lines = 3); private val v = c.text("", 14f, Ui.FLARE, lines = 3).apply { maxWidth=c.dp(118) }; private val bar = Bar(c); private val sw = Switch(c)
   init {
     orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isFocusable = true; isClickable = true; background = Ui.focusBg(c); setPadding(c.dp(14), c.dp(10), c.dp(14), c.dp(10)); minimumHeight = c.dp(52)
     a.setTextColor(Ui.ink(Color.WHITE)); b.setTextColor(Ui.ink(Ui.DIM)); v.setTextColor(Ui.ink(Ui.FLARE)); for (x in listOf(a, b, v, sw)) x.isDuplicateParentStateEnabled = true
@@ -68,12 +68,12 @@ fun Context.pill(s: String, icon: Int = 0, main: Boolean = false, f: () -> Unit)
 
 /** A dialog the remote can use: a title, some text, choices, and buttons. */
 class Sheet(val a: Activity, title: String) {
-  private val d = android.app.Dialog(a, R.style.Penumbra); val box = col(a) { background = Ui.round(Ui.PANE, a.dp(12).toFloat()); setPadding(a.dp(26), a.dp(24), a.dp(26), a.dp(22)) }; var closed: (() -> Unit)? = null
+  private val d = android.app.Dialog(a, R.style.Penumbra); val box = col(a) { minimumWidth=a.dp(300); background = Ui.round(Ui.PANE, a.dp(12).toFloat()); setPadding(a.dp(26), a.dp(24), a.dp(26), a.dp(22)) }; var closed: (() -> Unit)? = null
   init { box.addView(a.text(title, 22f, Color.WHITE, Ui.wide)) }
   fun note(s: String, color: Int = Ui.DIM): Sheet { box.addView(a.text(s, 15.5f, color), lp(FILL, WRAP, t = a.dp(10))); return this }
   fun view(v: View, w: Int = FILL, h: Int = WRAP): Sheet { box.addView(v, lp(w, h, t = a.dp(14))); return this }
-  fun choices(l: List<Item>, sel: Int = 0): Sheet { val s = android.widget.ScrollView(a).apply { isVerticalScrollBarEnabled = false }; val c = col(a); l.forEachIndexed { i, x -> val r = RowView(a); r.show(x); if (i == sel) r.post { r.requestFocus() }; c.addView(r, lp(FILL, WRAP, b = a.dp(2))) }; s.addView(c); box.addView(s, lp(FILL, if (l.size > 6) a.dp(380) else WRAP, t = a.dp(14))); return this }
-  fun buttons(vararg b: Pair<String, () -> Unit>): Sheet { val r = row(a); b.forEachIndexed { i, (t, f) -> val p = a.pill(t, main = i == 0) { close(); f() }; r.addView(p, lp(WRAP, WRAP, r = a.dp(10))); if (i == 0) p.post { if (box.findFocus() == null) p.requestFocus() } }; box.addView(r, lp(FILL, WRAP, t = a.dp(20))); return this }
-  fun show(): Sheet { val f = FrameLayout(a).apply { setBackgroundColor(0xB0000000.toInt()); addView(box, FrameLayout.LayoutParams(a.dp(560), WRAP, Gravity.CENTER)) }; d.setContentView(f); d.window?.setBackgroundDrawableResource(android.R.color.transparent); d.window?.setLayout(FILL, FILL); d.setOnDismissListener { closed?.invoke() }; if (!a.isFinishing) d.show(); return this }
+  fun choices(l: List<Item>, sel: Int = 0): Sheet { val s = android.widget.ScrollView(a).apply { isVerticalScrollBarEnabled = false }; val c = col(a); l.forEachIndexed { i, x -> val r = RowView(a); r.show(x); if (i == sel) r.post { r.requestFocus() }; c.addView(r, lp(FILL, WRAP, b = a.dp(2))) }; box.addView(c, lp(FILL, WRAP, t = a.dp(14))); return this }
+  fun buttons(vararg b: Pair<String, () -> Unit>): Sheet { val r = col(a); b.forEachIndexed { i, (t, f) -> val p = a.pill(t, main = i == 0) { close(); f() }; r.addView(p, lp(FILL, WRAP, b = a.dp(6))); if (i == 0) p.post { if (box.findFocus() == null) p.requestFocus() } }; box.addView(r, lp(FILL, WRAP, t = a.dp(20))); return this }
+  fun show(): Sheet { val f = FrameLayout(a).apply { setBackgroundColor(0xB0000000.toInt()); addView(android.widget.ScrollView(a).apply { addView(box) },FrameLayout.LayoutParams(WRAP,WRAP,Gravity.CENTER).apply { setMargins(a.dp(8),a.dp(8),a.dp(8),a.dp(8)) }) }; d.setContentView(f); d.window?.setBackgroundDrawableResource(android.R.color.transparent); d.window?.setLayout(FILL, FILL); d.setOnDismissListener { closed?.invoke() }; if (!a.isFinishing) d.show(); return this }
   fun close() { try { d.dismiss() } catch (_: Exception) { } }
 }

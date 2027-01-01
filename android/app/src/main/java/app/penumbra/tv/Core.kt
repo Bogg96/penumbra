@@ -55,6 +55,7 @@ object Core {
     if (need.isNotEmpty()) { try { val r = call("labels", JSONArray(need)) as JSONArray; need.forEachIndexed { i, n -> val x = r.getJSONObject(i); val t = x.getJSONArray("tags"); cache[n] = Label(x.getString("title"), x.getString("sub"), List(t.length()) { j -> t.getString(j) }, if (x.isNull("season")) null else x.getInt("season"), if (x.isNull("episode")) null else x.getInt("episode")) } } catch (e: Exception) { android.util.Log.w(TAG, "names", e) } }
     return names.map { cache[it] ?: Label(it, "", emptyList(), null, null) }
   }
+  suspend fun mergeLists(local:JSONObject,source:JSONObject) = call("mergeLists",local,source) as JSONObject
   suspend fun torrents(source:String, query:String) = call("torrentSearch",source,query) as JSONArray
   suspend fun discover(o: JSONObject): JSONObject = call("discover", o) as JSONObject
   suspend fun full(i: JSONObject): JSONObject = call("full", i) as JSONObject
@@ -65,7 +66,7 @@ object Core {
   suspend fun look(o: JSONObject): JSONObject = call("look", o) as JSONObject
   suspend fun langs(): Map<String, String> { val o = call("langs") as JSONObject; return o.keys().asSequence().associateWith { o.getString(it) } }
   suspend fun search(file: String, folder: String?, langs: List<String>, fps: Double?, over: JSONObject? = null): Found {
-    val o = JSONObject().put("langs", JSONArray(langs)).put("keys", JSONObject()).put("sources", JSONObject().put("yify", false)); if (folder != null) o.put("folder", folder); if (fps != null && fps > 0) o.put("fps", fps); if (over != null) o.put("override", over)
+    val o = JSONObject().put("langs", JSONArray(langs)).put("keys", JSONObject().put("subdl",Settings.s("key_subdl")).put("subsro",Settings.s("key_subsro"))).put("sources", JSONObject().apply { for(key in listOf("opensubtitles","gestdown","yify","subdl","subsro")) put(key,Settings.b(key)) }); if (folder != null) o.put("folder", folder); if (fps != null && fps > 0) o.put("fps", fps); if (over != null) o.put("override", over)
     val r = call("search", file, o) as JSONObject; val s = r.getJSONArray("subs"); val e = r.getJSONArray("errors")
     return Found(r.optBoolean("confident"), r.optJSONObject("match")?.optString("title") ?: "", r.getJSONObject("query").put("file", file), List(s.length()) { Subtitle(s.getJSONObject(it)) }, List(e.length()) { e.getJSONObject(it).let { x -> x.getString("source") + ": " + x.getString("error") } })
   }

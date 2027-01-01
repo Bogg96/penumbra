@@ -17,9 +17,9 @@ object Files {
     for (v in sm.storageVolumes) {
       if (v.state != Environment.MEDIA_MOUNTED && v.state != Environment.MEDIA_MOUNTED_READ_ONLY) continue
       val dir = if (Build.VERSION.SDK_INT >= 30) v.directory else try { v.javaClass.getMethod("getPath").invoke(v)?.let { File(it as String) } } catch (_: Exception) { null }
-      if (dir != null) out += Place(if (v.isPrimary) "This TV" else v.getDescription(c), dir, if (v.isPrimary) R.drawable.i_monitor else R.drawable.i_drive)
+      if (dir != null) out += Place(if (v.isPrimary) "Files" else v.getDescription(c), dir, if (v.isPrimary) R.drawable.i_monitor else R.drawable.i_drive)
     }
-    if (out.none { it.path == Environment.getExternalStorageDirectory() }) out.add(0, Place("This TV", Environment.getExternalStorageDirectory(), R.drawable.i_monitor))
+    if (out.none { it.path == Environment.getExternalStorageDirectory() }) out.add(0, Place("Files", Environment.getExternalStorageDirectory(), R.drawable.i_monitor))
     return out
   }
   private fun chunks(s: String) = Regex("\\d+|\\D+").findAll(s.lowercase()).map { it.value }.toList()

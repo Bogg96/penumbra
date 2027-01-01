@@ -1,11 +1,12 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 val ver = file("../../VERSION").readText().trim()
+val mobileBuild = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
 val n = ver.split(".").map { it.toInt() }
 android {
   namespace = "app.penumbra.tv"; compileSdk = 36
   defaultConfig {
-    applicationId = "app.penumbra.tv"; minSdk = 26; targetSdk = 34; versionName = ver; versionCode = n[0] * 10000 + n[1] * 100 + n[2]
+    applicationId = "app.penumbra.tv"; minSdk = 26; targetSdk = 34; versionName = "$ver-mobile.$mobileBuild"; versionCode = 200000 + mobileBuild
     // TVs and boxes are ARM. The test machine on GitHub is x86_64.
     ndk { abiFilters += (findProperty("abis") as String? ?: "arm64-v8a,armeabi-v7a").split(",") }
   }

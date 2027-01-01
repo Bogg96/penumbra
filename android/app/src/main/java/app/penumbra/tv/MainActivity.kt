@@ -40,15 +40,40 @@ class MainActivity : Activity() {
   private val rows = Rows(); private var screen = "recent"; private var dir: File? = null; private var root: File? = null; private var job: Job? = null; private var phone: Http? = null
   private val onUpdate: () -> Unit = { drawRail() }
 
+  private lateinit var drawer: View
+  private var section = ""
+  private fun columns() = (resources.configuration.screenWidthDp / 148).coerceIn(2,7)
+  override fun onConfigurationChanged(c: android.content.res.Configuration) {
+    super.onConfigurationChanged(c)
+    (wall.layoutManager as GridLayoutManager).spanCount = columns()
+  }
   override fun onCreate(b: Bundle?) {
     super.onCreate(b)
-    val compact = resources.configuration.smallestScreenWidthDp < 600
-    if (compact) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     list = RecyclerView(this).apply { layoutManager = LinearLayoutManager(context); adapter = rows; itemAnimator = null; clipToPadding = false; setPadding(0, dp(6), 0, dp(40)); descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS }
-    wall = RecyclerView(this).apply { layoutManager = GridLayoutManager(context, if (compact) 3 else 5); adapter = posters; itemAnimator = null; clipToPadding = false; setPadding(0, dp(4), 0, dp(40)); visibility = View.GONE; descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS }; filters = col(this) { visibility = View.GONE; setPadding(dp(7), 0, 0, dp(10)) }
+    wall = RecyclerView(this).apply { layoutManager = GridLayoutManager(context, columns()); adapter = posters; itemAnimator = null; clipToPadding = false; setPadding(0, dp(4), 0, dp(40)); visibility = View.GONE; descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS }; filters = col(this) { visibility = View.GONE; setPadding(dp(7), 0, 0, dp(10)) }
     empty = text("", 17f, Ui.DIM).apply { setPadding(dp(14), dp(20), dp(40), 0) }
     rail = col(this) { setBackgroundColor(Color.parseColor("#07090C")); setPadding(dp(18), dp(30), dp(14), dp(24)) }; head = row(this) { setPadding(dp(14), 0, 0, dp(8)) }
-    setContentView(LinearLayout(this).apply { setBackgroundColor(Color.BLACK); addView(android.widget.ScrollView(context).apply { isFillViewport=true; addView(rail) }, lp(dp(if(compact) 185 else 250), FILL)); addView(col(context) { setPadding(dp(10), dp(12), dp(10), 0); addView(head, lp(FILL, dp(52))); addView(filters); addView(empty); addView(list, lp(FILL, 0, 1f)); addView(wall, lp(FILL, 0, 1f)) }, lp(0, FILL, 1f)) })
+    val main = col(this) {
+      setBackgroundColor(Color.BLACK)
+      setPadding(dp(8),dp(4),dp(8),0)
+      addView(row(context) {
+        addView(pill("Menu") { drawer.visibility = View.VISIBLE })
+        addView(head,lp(0,WRAP,1f))
+        addView(pill("",R.drawable.i_gear) { section=""; open("settings") }.apply { contentDescription="Settings" })
+      },lp(FILL,dp(54)))
+      addView(filters)
+      addView(empty)
+      addView(list,lp(FILL,0,1f))
+      addView(wall,lp(FILL,0,1f))
+    }
+    drawer = android.widget.FrameLayout(this).apply {
+      setBackgroundColor(0xAA000000.toInt())
+      setOnClickListener { visibility=View.GONE }
+      addView(android.widget.ScrollView(context).apply { isFillViewport=true; addView(rail) },
+        android.widget.FrameLayout.LayoutParams(dp(274),FILL))
+      visibility=View.GONE
+    }
+    setContentView(android.widget.FrameLayout(this).apply { addView(main); addView(drawer) })
     if (b == null && !Settings.b("keepTorrents")) Thread { App.torrents.wipe() }.start() // left over if the TV was switched off while watching
     App.updater.listeners += onUpdate; drawRail(); open("recent"); if (b == null) incoming(intent)
     if (Settings.b("updates")) App.scope.launch { try { App.updater.check() } catch (e: Exception) { Log.i(TAG, "update check: ${e.message}") } }
@@ -59,18 +84,18 @@ class MainActivity : Activity() {
 
   private fun drawRail() {
     val had = rail.focusedChild?.tag; rail.removeAllViews(); rail.addView(text("Penumbra", 25f, Color.WHITE, Ui.wide), lp(WRAP, WRAP, l = dp(12), b = dp(22)))
-    fun add(tag: String, name: String, icon: Int, f: () -> Unit) { val v = row(this) { this.tag = tag; isFocusable = true; isClickable = true; background = Ui.focusBg(context, if (screen == tag || (screen == "dir" && root?.path == tag)) Ui.RAISE else 0); setPadding(dp(12), 0, dp(10), 0); contentDescription = name; addView(icon(icon, 20)); addView(text(name, 16f, lines = 1).apply { setTextColor(Ui.ink(Ui.TEXT)); isDuplicateParentStateEnabled = true }, lp(0, WRAP, 1f, l = dp(12))); setOnClickListener { f() } }; rail.addView(v, lp(FILL, dp(44), b = dp(3))) }
+    fun add(tag: String, name: String, icon: Int, f: () -> Unit) { val v = row(this) { this.tag = tag; isFocusable = true; isClickable = true; background = Ui.focusBg(context, if (screen == tag || (screen == "dir" && root?.path == tag)) Ui.RAISE else 0); setPadding(dp(12), 0, dp(10), 0); contentDescription = name; addView(icon(icon, 20)); addView(text(name, 16f, lines = 1).apply { setTextColor(Ui.ink(Ui.TEXT)); isDuplicateParentStateEnabled = true }, lp(0, WRAP, 1f, l = dp(12))); setOnClickListener { drawer.visibility=View.GONE; section=""; f() } }; rail.addView(v, lp(FILL, dp(44), b = dp(3))) }
     add("recent", "Continue watching", R.drawable.i_clock) { open("recent") }
     add("discover", "Discover", R.drawable.i_star) { open("discover") }; add("watched", "Watched", R.drawable.i_check) { open("watched") }
     for (p in Files.places(this)) add(p.path.path, p.name, p.icon) { withStorage { root = p.path; openDir(p.path) } }
     App.torrents.kept()?.let { k -> add(k.path, "Downloaded torrents", R.drawable.i_magnet) { root = k; openDir(k) } }
     add("torrentSearch", "Search torrents", R.drawable.i_magnet) { searchIndex() }
-    add("link", "Link or torrent", R.drawable.i_link) { askLink() }; add("phone", "Send from phone", R.drawable.i_phone) { sendFromPhone() }
+    add("link", "Link or torrent", R.drawable.i_link) { askLink() }
     rail.addView(View(this), lp(1, 0, 1f)); val u = App.updater; if (u.version != null) add("update", if (u.progress >= 0) "Downloading ${u.progress}%" else "Update to ${u.version}", R.drawable.i_down) { askUpdate() }
     add("settings", "Settings", R.drawable.i_gear) { open("settings") }
     if (had != null) rail.findViewWithTag<View>(had)?.requestFocus()
   }
-  private fun title(t: String, sub: String = "") { head.removeAllViews(); head.addView(text(t, 23f, Color.WHITE, Ui.wide, 1)); if (sub.isNotEmpty()) head.addView(text(sub, 14.5f, Ui.DIM, lines = 1), lp(WRAP, WRAP, l = dp(14))) }
+  private fun title(t: String, sub: String = "") { head.removeAllViews(); head.addView(text(t, 19f, Color.WHITE, Ui.wide, 1)); if (resources.configuration.screenWidthDp >= 620 && sub.isNotEmpty()) head.addView(text(sub, 14.5f, Ui.DIM, lines = 1), lp(WRAP, WRAP, l = dp(14))) }
   private fun show(l: List<Item>, none: String, focus: Int = -1) { rows.set(l); empty.text = none; empty.visibility = if (l.isEmpty()) View.VISIBLE else View.GONE; if (focus >= 0 && l.isNotEmpty()) { list.scrollToPosition(focus); list.post { (list.findViewHolderForAdapterPosition(focus)?.itemView ?: list).requestFocus() } } }
   private fun open(s: String) { screen = s; dir = null; drawRail(); reload(0) }
   private fun openDir(d: File, from: File? = null) { screen = "dir"; dir = d; drawRail(); reload(0, from) }
@@ -80,23 +105,23 @@ class MainActivity : Activity() {
     when (screen) {
       "discover" -> { drawFilters(); discover(false, focus >= 0); App.scope.launch { Seen.import { if (screen == "watched") reload() } } }
       "watched" -> { drawFilters(); val l = Seen.all().filter { seenKind.isEmpty() || it.optString("kind") == seenKind }.sortedBy { if (it.optString("state") == "started") 0 else 1 }; title("Watched", "${l.count { it.optString("state") == "seen" }} seen"); posters.set(l); empty.text = "What you finish in Penumbra is added by itself. You can also tick titles in Discover, or press Add something."; empty.visibility = if (l.isEmpty()) View.VISIBLE else View.GONE; if (focus >= 0 && l.isNotEmpty()) land(0) else if (focus >= 0) filters.post { filters.findViewWithTag<View>("find")?.requestFocus() }; App.scope.launch { Seen.import { if (screen == "watched") reload() } } }
-      "recent" -> { title("Continue watching"); val l = History.recent(); show(l.map { w -> Item(w.title, listOf(w.sub, if (w.seen) "Watched" else if (w.dur > 0) "${((w.dur - w.pos) / 60).toInt()} min left" else "").filter { it.isNotEmpty() }.joinToString("  "), if (w.torrent != null) R.drawable.i_magnet else R.drawable.i_film, part = if (w.seen || w.dur <= 0) 0f else (w.pos / w.dur).toFloat(), hold = { forget(w) }) { again(w) } }, "Films you start appear here. Open a USB drive on the left, or send a link from your phone.", focus) }
+      "recent" -> { title("Continue watching"); val l = History.recent(); show(l.map { w -> Item(w.title, listOf(w.sub, if (w.seen) "Watched" else if (w.dur > 0) "${((w.dur - w.pos) / 60).toInt()} min left" else "").filter { it.isNotEmpty() }.joinToString("  "), if (w.torrent != null) R.drawable.i_magnet else R.drawable.i_film, part = if (w.seen || w.dur <= 0) 0f else (w.pos / w.dur).toFloat(), hold = { forget(w) }) { again(w) } }, "Films you start appear here. Tap Menu to browse files, discover films or open a link.", focus) }
       "dir" -> { val d = dir ?: return; title(if (d == root) Files.places(this).firstOrNull { it.path == d }?.name ?: "Downloaded torrents" else d.name); job = App.scope.launch {
         val (dirs, files) = withContext(Dispatchers.IO) { Files.list(d) }; val names = Core.labels(files.map { it.name }); if (dir != d) return@launch
         val l = dirs.map { x -> Item(x.name, icon = R.drawable.i_folder) { openDir(x) } } + files.mapIndexed { i, x -> val n = names[i]; val h = History.get(x.path); Item(n.title, (listOf(n.sub) + n.tags + bytes(x.length()) + if (h?.seen == true) "Watched" else "").filter { it.isNotEmpty() }.joinToString("  "), R.drawable.i_film, part = if (h == null || h.seen || h.dur <= 0) 0f else (h.pos / h.dur).toFloat()) { play(x) } }
         show(l, "No videos in this folder.", if (from != null) dirs.indexOf(from).coerceAtLeast(0) else focus) } }
-      "settings" -> { title("Settings", "Version ${BuildConfig.VERSION_NAME}"); show(settings(), "", focus) }
+      "settings" -> { title(section.ifEmpty { "Settings" }); show(settings(), "", focus) }
     }
   }
   // ---------- discover and watched ----------
   private val KINDS = listOf("film" to "Films", "series" to "Series", "anime" to "Anime"); private val SORTS = listOf("tips" to "For you", "popular" to "Popular", "top" to "Best rated", "new" to "New")
   private fun land(i: Int) { wall.scrollToPosition(i); wall.post { wall.findViewHolderForAdapterPosition(i)?.itemView?.requestFocus() } }
   private fun drawFilters() {
-    val had = filters.findFocus()?.tag; filters.removeAllViews(); var line = row(this); filters.addView(line, lp(FILL, WRAP))
+    val had = filters.findFocus()?.tag; filters.removeAllViews(); var line = row(this); filters.addView(android.widget.HorizontalScrollView(this).apply { addView(line) }, lp(FILL, WRAP))
     fun add(tag: String, name: String, on: Boolean, gap: Boolean = false, f: () -> Unit) { val p = pill(name, main = on) { f() }; p.tag = tag; p.minimumHeight = dp(38); line.addView(p, lp(WRAP, WRAP, l = if (gap) dp(14) else 0, r = dp(6))) }
     if (screen == "watched") { for ((k, t) in listOf("" to "All") + KINDS) add("k$k", t, seenKind == k) { seenKind = k; reload() }; add("find", "Add something", false, true) { ask() } }
     else { for ((k, t) in KINDS) add("k$k", t, kind == k) { kind = k; genre = ""; query = ""; reload() }; add("genre", genre.ifEmpty { "All genres" }, genre.isNotEmpty(), true) { askGenre() }; add("find", if (query.isEmpty()) "Find a title" else "\"${query.take(24)}\"", query.isNotEmpty()) { ask() }
-      line = row(this); filters.addView(line, lp(FILL, WRAP, t = dp(6))); for ((k, t) in SORTS) add("s$k", t, sort == k && query.isEmpty()) { sort = k; query = ""; reload() } }
+      line = row(this); filters.addView(android.widget.HorizontalScrollView(this).apply { addView(line) }, lp(FILL, WRAP, t = dp(6))); for ((k, t) in SORTS) add("s$k", t, sort == k && query.isEmpty()) { sort = k; query = ""; reload() } }
     if (had != null) filters.findViewWithTag<View>(had)?.requestFocus()
   }
   private fun askGenre() { App.scope.launch { if (genres.length() == 0) genres = Core.genres(); val g = listOf("") + genres.getJSONArray(kind).words(40); lateinit var s: Sheet; s = Sheet(this@MainActivity, "Genre").choices(g.map { x -> Item(x.ifEmpty { "All genres" }, value = if (x == genre) "Now" else null) { s.close(); genre = x; query = ""; reload() } }, g.indexOf(genre).coerceAtLeast(0)).show() } }
@@ -111,7 +136,7 @@ class MainActivity : Activity() {
       val seen = Seen.all(); val r = try { Core.discover(JSONObject().put("kind", kind).put("sort", sort).put("genre", genre).put("q", query).put("page", page).put("seen", JSONArray(seen)).put("no", JSONArray(Seen.hidden()))) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; Log.w(TAG, "discover", e); null }
       busy = false; if (screen != "discover" || k != listOf(kind, sort, genre, query)) return@launch; if (r == null) { if (posters.l.isEmpty()) empty.text = "The film database could not be reached. Check the internet connection."; more = false; return@launch }
       val a = r.getJSONArray("items"); val l = List(a.length()) { a.getJSONObject(it).let { x -> x.put("state", Seen.state(x.getString("id"))) } }; more = r.getBoolean("more"); if (next) posters.add(l) else posters.set(l); empty.visibility = if (posters.l.isEmpty()) View.VISIBLE else View.GONE; if (posters.l.isEmpty()) empty.text = "Nothing found. Try another genre, or the English title."
-      val n = seen.count { it.optString("kind") == kind }; title("Discover", if (query.isNotEmpty() || sort != "tips") "Hold OK to tick what you have seen" else if (n > 0) "Chosen from the $n you have seen. Hold OK to tick more" else "Hold OK to tick what you have seen, and the tips follow your taste"); if (focus && !next && l.isNotEmpty() && (rail.focusedChild?.tag ?: "discover") == "discover") land(0); Log.i(TAG, "discover: ${k.joinToString("/")} ${posters.l.size}, first ${posters.l.firstOrNull()?.optString("title")}")
+      val n = seen.count { it.optString("kind") == kind }; title("Discover", if (query.isNotEmpty() || sort != "tips") "Long press to tick what you have seen" else if (n > 0) "Chosen from the $n you have seen. Long press to tick more" else "Long press to tick what you have seen, and the tips follow your taste"); if (focus && !next && l.isNotEmpty() && (rail.focusedChild?.tag ?: "discover") == "discover") land(0); Log.i(TAG, "discover: ${k.joinToString("/")} ${posters.l.size}, first ${posters.l.firstOrNull()?.optString("title")}")
     }
   }
   private fun mark(x: JSONObject, state: String) {
@@ -122,11 +147,11 @@ class MainActivity : Activity() {
     val f = if (x.optString("about").isEmpty()) try { Core.full(x) } catch (_: Exception) { x } else x; val st = Seen.state(x.getString("id")); val s = Sheet(this@MainActivity, x.optString("title")); s.note((listOf(f.optString("years"), f.optString("length")) + f.optJSONArray("genres").words(3)).filter { it.isNotEmpty() && it != "null" }.joinToString(", "))
     val r = f.optDouble("rating", 0.0); if (r > 0) s.note("${String.format(java.util.Locale.ROOT, "%.1f", r)} of 10 on ${if (x.optString("kind") == "anime") "AniList" else "IMDb"}", Ui.TEXT); if (x.optString("why").isNotEmpty()) s.note(x.optString("why"), Ui.FLARE); s.note(f.optString("about").let { if (it.length > 520) it.take(520).substringBeforeLast(' ') + " ..." else it }.ifEmpty { "No description yet." }, Ui.TEXT)
     val p = f.optJSONArray("people").words(4); if (p.isNotEmpty()) s.note((if (x.optString("kind") == "anime") "Made by " else "With ") + p.joinToString(", ")); val w = f.optJSONArray("watch"); if (w != null && w.length() > 0) s.note("Official: " + List(minOf(5, w.length())) { w.getJSONObject(it).optString("name") }.distinct().joinToString(", "))
-    s.buttons((if (st == "seen") "Take off the list" else "I have seen it") to { mark(x, if (st == "seen") "" else "seen") }, *(if (st.isEmpty()) arrayOf<Pair<String, () -> Unit>>("Not for me" to { mark(x, "no") }) else emptyArray()), "Close" to {}).show()
+    s.buttons("Search torrents" to { searchIndex(x.optString("title")) }, (if (st == "seen") "Take off the list" else "I have seen it") to { mark(x, if (st == "seen") "" else "seen") }, *(if (st.isEmpty()) arrayOf<Pair<String, () -> Unit>>("Not for me" to { mark(x, "no") }) else emptyArray()), "Close" to {}).show()
   } }
 
   private fun forget(w: Watched) { Sheet(this, w.title).buttons("Remove from the list" to { History.remove(w.key); reload(0) }, "Cancel" to {}).show() }
-  private fun again(w: Watched) { when { w.torrent != null -> torrent(w.torrent, w.key.substringAfterLast(':').toIntOrNull()); w.key.startsWith("/") -> withStorage { if (File(w.key).exists()) play(File(w.key)) else toast("This file is not there any more. Is the USB drive plugged in?") }; else -> playUrl(w.key) } }
+  private fun again(w: Watched) { when { w.torrent != null -> torrent(w.torrent, w.key.substringAfterLast(':').toIntOrNull()); w.key.startsWith("/") -> withStorage { if (File(w.key).exists()) play(File(w.key)) else toast("This file is not there any more. Check your storage.") }; else -> playUrl(w.key) } }
 
   // ---------- opening things ----------
   fun play(f: File) { App.scope.launch { val n = Core.labels(listOf(f.name))[0]; start(PlayItem(f.path, f.path, f.name, n.title, n.sub, f.parentFile?.name)) } }
@@ -153,8 +178,8 @@ class MainActivity : Activity() {
         else try { val fd = contentResolver.openFileDescriptor(u, "r")!!.detachFd(); val n = u.lastPathSegment?.substringAfterLast('/') ?: "Video"; start(PlayItem(u.toString(), "fd://$fd", n, n, "")) } catch (_: Exception) { toast("This video could not be opened") } }
   }
   private fun warm() { App.scope.launch(Dispatchers.IO) { App.torrents.warm() } }
-  private fun searchIndex() {
-    val input = EditText(this).apply { hint = "Title or episode"; setSingleLine() }
+  private fun searchIndex(initial:String = "") {
+    val input = EditText(this).apply { setText(initial); hint = "Title or episode"; setSingleLine() }
     val sources = arrayOf("Nyaa","APIBay","1337x","Knaben","Torrents-CSV","YTS")
     android.app.AlertDialog.Builder(this).setTitle("Search torrents").setView(input)
       .setPositiveButton("Choose source") { _,_ ->
@@ -183,7 +208,7 @@ class MainActivity : Activity() {
   private fun askLink() {
     warm()
     val e = EditText(this).apply { hint = "magnet:?xt=…  or  https://…"; setTextColor(Color.WHITE); setHintTextColor(Ui.DIM); textSize = 16f; background = Ui.round(Ui.RAISE, dp(6).toFloat()); setPadding(dp(14), dp(12), dp(14), dp(12)); maxLines = 3; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_GO }
-    lateinit var s: Sheet; s = Sheet(this, "Open a link or torrent").note("Typing with a remote is slow. \"Send from phone\" lets you paste the link on your phone instead.").view(e).buttons("Open" to { openLink(e.text.toString()) }, "Send from phone" to { sendFromPhone() }, "Cancel" to {}); e.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_GO) { s.close(); openLink(e.text.toString()); true } else false }; s.show()
+    lateinit var s: Sheet; s = Sheet(this, "Open a link or torrent").view(e).buttons("Open" to { openLink(e.text.toString()) }, "Cancel" to {}); e.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_GO) { s.close(); openLink(e.text.toString()); true } else false }; s.show()
   }
 
   // ---------- send from phone ----------
@@ -214,7 +239,45 @@ class MainActivity : Activity() {
     }, "Cancel" to {}).show() else askOld()
   }
   private fun askOld() = requestPermissions(if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 7)
-  override fun onActivityResult(q: Int, r: Int, d: Intent?) { if (q == 7) granted() }
+  private fun transfer(export:Boolean) {
+    val intent=Intent(if(export) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
+    intent.addCategory(Intent.CATEGORY_OPENABLE)
+    intent.type=if(export) "application/json" else "*/*"
+    if(export) intent.putExtra(Intent.EXTRA_TITLE,"Penumbra-lists.json")
+    startActivityForResult(intent,if(export) 81 else 82)
+  }
+  override fun onActivityResult(q:Int,r:Int,d:Intent?) {
+    super.onActivityResult(q,r,d)
+    if(q==7) { granted(); return }
+    if(r!=RESULT_OK || q !in 81..82) return
+    val uri=d?.data ?: return
+    App.scope.launch {
+      try {
+        if(q==81) {
+          val raw=Seen.portable()
+          withContext(Dispatchers.IO) { checkNotNull(contentResolver.openOutputStream(uri,"wt")).bufferedWriter().use { it.write(raw) } }
+          toast("Exported Watched and Not for me")
+        } else {
+          val raw=withContext(Dispatchers.IO) {
+            checkNotNull(contentResolver.openInputStream(uri)).use { input ->
+              val out=java.io.ByteArrayOutputStream()
+              val buf=ByteArray(16384)
+              while(true) {
+                val n=input.read(buf)
+                if(n<0) break
+                require(out.size()+n<=32*1024*1024)
+                out.write(buf,0,n)
+              }
+              out.toString("UTF-8")
+            }
+          }
+          Seen.restore(raw)
+          toast("Merged · ${Seen.all().size} watched or started · ${Seen.hidden().size} not for me")
+          if(!isDestroyed) reload()
+        }
+      } catch(e:Exception) { toast(if(q==81) "Could not export lists" else "Import failed. Check the Penumbra list file and try again.") }
+    }
+  }
   override fun onRequestPermissionsResult(q: Int, p: Array<out String>, r: IntArray) { if (q == 7) granted() }
   private fun granted() { if (hasStorage()) { then?.invoke(); then = null } else toast("Without this permission Penumbra cannot show your files") }
 
@@ -225,29 +288,87 @@ class MainActivity : Activity() {
   }
   private fun flip(k: String, t: String, sub: String = "") = Item(t, sub, on = Settings.b(k)) { Settings[k] = !Settings.b(k); reload(); keep(t) }
   private fun keep(t: String) { list.post { rows.find(t)?.let { list.findViewHolderForAdapterPosition(it)?.itemView?.requestFocus() } } }
-  private fun settings(): List<Item> = listOf(
-    Item("Playing", head = true),
-    flip("resume", "Continue where I stopped"), flip("autoNext", "Play the next episode by itself"), flip("matchRate", "Match the TV to the film", "Switches the TV to the film's own speed, so slow pans judder less. The screen may go black for a second."),
-    flip("hwdec", "Decode on the video chip", "Turn off only if a video shows glitches."), flip("passthrough", "Send surround sound to the receiver untouched", "For a soundbar or receiver that decodes Dolby and DTS itself."),
-    Item("Series and anime", head = true),
-    Item("Openings and endings", "Found by their name in the file, or by comparing the sound with the other episodes in the folder.", value = SKIP.first { it.first == Settings.s("skip") }.second) { pick("Openings and endings", SKIP.map { it.second }, SKIP.indexOfFirst { it.first == Settings.s("skip") }) { Settings["skip"] = SKIP[it].first } },
-    flip("animeAuto", "Give anime its own look", "Penumbra recognises anime and turns Anime4K on for it. Films keep their own settings."),
-    Item("Sound for anime", value = if (Settings.s("animeSound") == "ja") "Japanese, with full subtitles" else "As the file says") { pick("Sound for anime", listOf("Japanese, with full subtitles", "As the file says"), if (Settings.s("animeSound") == "ja") 0 else 1) { Settings["animeSound"] = if (it == 0) "ja" else "" } },
-    Item("Watched list", head = true), flip("tick", "Tick what I finish", "Films and series you finish here go on your Watched list. To recognise them, their name is looked up on Cinemeta or AniList."),
-    Item("Subtitles", head = true),
-    Item("Languages", "In order of preference", value = Settings.langs().joinToString(", ") { langNames[it] ?: it }) { chooseLangs() }, flip("subAuto", "Find subtitles by themselves", "Looks for your first language when the film has none."),
-    Item("Torrents", head = true),
-    flip("keepTorrents", "Keep downloaded files", "Off deletes the film when you stop watching, so the TV does not fill up."), Item("Upload limit", value = "${Settings.i("upload")} KB/s") { val o = listOf(50, 200, 500, 1000, 3000); pick("Upload limit", o.map { "$it KB/s" }, o.indexOf(Settings.i("upload"))) { Settings["upload"] = o[it]; toast("Used the next time Penumbra starts") } },
-    Item("Penumbra", head = true),
-    flip("updates", "Look for a new version at the start"), Item("Check for updates now", "You have version ${BuildConfig.VERSION_NAME}") { App.scope.launch { try { if (App.updater.check()) askUpdate() else toast("You have the newest version") } catch (_: Exception) { toast("GitHub could not be reached") } } },
-    Item("Clear the watch history") { Sheet(this, "Clear the watch history?").note("Penumbra forgets what you watched and where you stopped.").buttons("Clear" to { History.clear(); App.torrents.forget(); Skips.forget(this); toast("Cleared") }, "Cancel" to {}).show() },
-    Item("About", "Playback by mpv and FFmpeg. Torrents by libtorrent. Anime4K by bloc97. Film details from Cinemeta and AniList. Free software under the GPL, source on github.com/Bogg96/penumbra"))
+  private fun choice(k:String,t:String,values:List<String>,labels:List<String> = values):Item {
+    val index=values.indexOf(Settings.s(k)).coerceAtLeast(0)
+    return Item(t,value=labels[index]) { pick(t,labels,index) { Settings[k]=values[it] } }
+  }
+  private fun number(k:String,t:String,lo:Int,hi:Int,step:Int=1,factor:Int=1):Item {
+    val current=Math.round(Settings.d(k)*factor).toInt()
+    return Item(t,value=current.toString()) {
+      val slider=android.widget.SeekBar(this).apply { max=(hi-lo)/step; progress=(current-lo)/step }
+      val title=text("$t · $current",18f)
+      slider.setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(b:android.widget.SeekBar,p:Int,user:Boolean) { title.text="$t · ${lo+p*step}" }
+        override fun onStartTrackingTouch(b:android.widget.SeekBar) {}
+        override fun onStopTrackingTouch(b:android.widget.SeekBar) {}
+      })
+      Sheet(this,t).view(title).view(slider).buttons("Apply" to {
+        val n=lo+slider.progress*step
+        if(factor==1) Settings[k]=n else Settings[k]=n.toDouble()/factor
+        reload()
+      },"Cancel" to {}).show()
+    }
+  }
+  private fun keyInput(k:String,t:String):Item = Item(t,value=if(Settings.s(k).isBlank()) "Add" else "Saved") {
+    val e=EditText(this).apply { inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; setText(Settings.s(k)) }
+    Sheet(this,t).view(e).buttons("Save" to { Settings[k]=e.text.toString().trim(); reload() },"Cancel" to {}).show()
+  }
+  private fun settings():List<Item> {
+    val groups=listOf("General","Screen and HDR","Subtitles","Sound","Torrents","Shortcuts","Advanced")
+    if(section.isEmpty()) return groups.map { t -> Item(t,value="›") { section=t; reload(0) } }
+    return listOf(Item("All settings",value="‹") { section=""; reload(0) }) + when(section) {
+      "General" -> listOf(
+        flip("resume","Continue where I stopped"),flip("autoNext","Play the next episode automatically"),
+        number("seek","Seek step (seconds)",1,60),flip("tapPause","Tap video to play or pause","Double tap the centre to show controls when enabled."),
+        Item("Openings and endings", "Found by their name in the file, or by comparing the sound with the other episodes in the folder.", value = SKIP.first { it.first == Settings.s("skip") }.second) { pick("Openings and endings", SKIP.map { it.second }, SKIP.indexOfFirst { it.first == Settings.s("skip") }) { Settings["skip"] = SKIP[it].first } },
+        flip("animeAuto", "Give anime its own look", "Penumbra recognises anime and turns Anime4K on for it. Films keep their own settings."),
+        Item("Sound for anime", value = if (Settings.s("animeSound") == "ja") "Japanese, with full subtitles" else "As the file says") { pick("Sound for anime", listOf("Japanese, with full subtitles", "As the file says"), if (Settings.s("animeSound") == "ja") 0 else 1) { Settings["animeSound"] = if (it == 0) "ja" else "" } },
+        Item("Watched list", head = true), flip("tick", "Tick what I finish", "Films and series you finish here go on your Watched list. To recognise them, their name is looked up on Cinemeta or AniList."),
+        Item("Export lists","Save Watched, started titles and Not for me together.") { transfer(true) },
+        Item("Import lists","Merge both lists. Newer viewing records win. The file decides conflicts with Not for me.") { transfer(false) },
+        flip("updates", "Look for a new version at the start"), Item("Check for updates now", "You have version ${BuildConfig.VERSION_NAME}") { App.scope.launch { try { if (App.updater.check()) askUpdate() else toast("You have the newest version") } catch (_: Exception) { toast("GitHub could not be reached") } } },
+        Item("Clear the watch history") { Sheet(this, "Clear the watch history?").note("Penumbra forgets what you watched and where you stopped.").buttons("Clear" to { History.clear(); App.torrents.forget(); Skips.forget(this); toast("Cleared") }, "Cancel" to {}).show() }
+      )
+      "Screen and HDR" -> listOf(
+        choice("hdr","HDR playback",listOf("tv","map"),listOf("Native HDR","Tone map")),
+        Item("Native HDR bypasses shaders and colour controls on compatible screens.",head=true),
+        choice("tone-mapping","Tone mapping",listOf("spline","bt.2390","reinhard","mobius","hable","clip")),
+        flip("matchRate","Match frame rate"),flip("fill","Fill screen"),
+        choice("deinterlace","Deinterlace",listOf("auto","yes","no")),
+        Item("Picture · "+Settings.s("look"),head=true),
+        choice("anime","Anime4K",listOf("off","fast","good","best")),
+        number("vibrance","Vibrance (%)",0,200,5,100),number("sharpness","Sharpness (%)",0,200,5,100),
+        number("saturation","Saturation",-100,100),number("contrast","Contrast",-100,100),
+        number("brightness","Brightness",-100,100),number("gamma","Gamma",-100,100),
+        number("black","Black level (‰)",0,60,1,1000),flip("deband","Deband"),
+        choice("scale","Upscaling",listOf("ewa_lanczossharp","ewa_lanczos","lanczos","spline36","bilinear")),
+        choice("dscale","Downscaling",listOf("mitchell","lanczos","bilinear"))
+      )
+      "Subtitles" -> listOf(
+        Item("Languages", "In order of preference", value = Settings.langs().joinToString(", ") { langNames[it] ?: it }) { chooseLangs() }, flip("subAuto", "Find subtitles by themselves", "Looks for your first language when the film has none."),
+        number("subSize","Size",20,90),number("subPos","Position",50,100),
+        choice("subColor","Colour",listOf("#DDDDDD","#FFFFFF","#FFFF00","#FFE0A0"),listOf("Light grey","White","Yellow","Cream")),
+        choice("subFont","Font",listOf("sans-serif","serif","monospace")),
+        flip("bold","Bold"),flip("subBox","Background box"),flip("overrideAss","Override ASS styling"),
+        Item("Sources",head=true),flip("opensubtitles","OpenSubtitles"),flip("yify","YIFY"),flip("gestdown","Gestdown"),
+        flip("subsro","Subs.ro"),keyInput("key_subsro","Subs.ro API key"),flip("subdl","SubDL"),keyInput("key_subdl","SubDL API key")
+      )
+      "Sound" -> listOf(number("volume","Player volume (%)",0,100),flip("night","Night mode"),
+        flip("passthrough","Audio passthrough","For compatible external receivers"),
+        choice("audioLang","Preferred audio",listOf("","ro","en","ja","fr","es","de","it","ko","zh"),listOf("Default","Romanian","English","Japanese","French","Spanish","German","Italian","Korean","Chinese")))
+      "Torrents" -> listOf(flip("keepTorrents", "Keep downloaded files", "Off deletes the film when you stop watching, to save space."), Item("Upload limit", value = "${Settings.i("upload")} KB/s") { val o = listOf(50, 200, 500, 1000, 3000); pick("Upload limit", o.map { "$it KB/s" }, o.indexOf(Settings.i("upload"))) { Settings["upload"] = o[it]; toast("Used the next time Penumbra starts") } })
+      "Shortcuts" -> listOf(Item("Double tap left or right","Seek by the interval in General"),Item("Double tap centre","Show or hide player controls"),Item("Long press a poster","Mark as watched or remove the mark"),Item("Back","Close the active panel or return to the last folder"))
+      else -> listOf(flip("hwdec","Hardware decoding"),Item("About", "Playback by mpv and FFmpeg. Torrents by libtorrent. Anime4K by bloc97. Film details from Cinemeta and AniList. Free software under the GPL, source on github.com/Bogg96/penumbra"))
+    }
+  }
   private val SKIP = listOf("button" to "Show a Skip button", "auto" to "Skip them by themselves", "off" to "Leave them alone")
   private var langNames = mapOf("ro" to "Romanian", "en" to "English")
   private fun chooseLangs() { App.scope.launch { langNames = Core.langs(); fun draw() { lateinit var s: Sheet; val cur = Settings.langs(); val l = cur + langNames.keys.filter { it !in cur }; s = Sheet(this@MainActivity, "Subtitle languages").note("The first one you pick is tried first.").choices(l.map { k -> Item(langNames[k] ?: k, value = cur.indexOf(k).let { if (it >= 0) "${it + 1}" else null }) { val n = if (k in cur) cur - k else cur + k; if (n.isNotEmpty()) { Settings["subLangs"] = n.joinToString(","); s.closed = null; s.close(); draw() } } }); s.closed = { reload(); keep("Languages") }; s.show() }; draw() } }
   private fun pick(t: String, l: List<String>, cur: Int, f: (Int) -> Unit) { lateinit var s: Sheet; s = Sheet(this, t).choices(l.mapIndexed { i, x -> Item(x, value = if (i == cur) "Now" else null) { s.close(); f(i); reload(); keep(t) } }, cur.coerceAtLeast(0)).show() }
 
-  @Deprecated("Deprecated in Java") override fun onBackPressed() { val d = dir; when { screen == "dir" && d != null && d != root && d.parentFile != null -> openDir(d.parentFile!!, d); screen != "recent" -> open("recent"); else -> @Suppress("DEPRECATION") super.onBackPressed() } }
+  @Deprecated("Deprecated in Java") override fun onBackPressed() { if(drawer.visibility==View.VISIBLE) { drawer.visibility=View.GONE; return }
+    if(screen=="settings" && section!="") { section=""; reload(0); return }
+    val d = dir; when { screen == "dir" && d != null && d != root && d.parentFile != null -> openDir(d.parentFile!!, d); screen != "recent" -> open("recent"); else -> @Suppress("DEPRECATION") super.onBackPressed() } }
   override fun onKeyDown(k: Int, e: KeyEvent): Boolean { if (k == KeyEvent.KEYCODE_DPAD_LEFT && (list.hasFocus() || (wall.focusedChild?.let { wall.getChildAdapterPosition(it) % 5 == 0 } == true) || filters.findFocus()?.let { (it.parent as ViewGroup).indexOfChild(it) == 0 } == true)) { val t = if (screen == "dir") root?.path else screen; (rail.findViewWithTag<View>(t) ?: rail.getChildAt(1)).requestFocus(); return true }; return super.onKeyDown(k, e) }
 
   inner class Rows : RecyclerView.Adapter<RecyclerView.ViewHolder>() {

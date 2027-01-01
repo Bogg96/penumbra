@@ -4,7 +4,7 @@ A video player for Windows and Android TV. Playback runs on [mpv](https://mpv.io
 
 ## Android phone and tablet preview
 
-Install Penumbra-Android.apk from the Android preview under Releases. Requires Android 8 or later and ARM. This shares the TV app's package and signing identity. Phones use landscape navigation. Swipe the sidebar and playback controls to see more options. Tap the timeline to seek.
+Install Penumbra-Android.apk from the Android preview under Releases. Requires Android 8 or later and ARM. This shares the TV app's package and signing identity. Use Menu to open Files. Rotate the phone in the library or player. The Rotate control overrides orientation until tapped again. In Settings → General on either device, use Export lists and Import lists to transfer Watched and Not for me. Matching progress keeps the newer record. Imported choices win across lists. Mobile updates use the Android preview channel.
 
 Choose Search torrents and select a public source. The chosen search may contact additional services for title matching and fallback (1337x uses Cinemeta, Torrentio and Knaben). Select a result to open the magnet. Use only material you have permission to share.
 

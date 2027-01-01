@@ -25,16 +25,42 @@ class Updater(private val c: Context) {
 
   suspend fun check(): Boolean {
     if (progress >= 0) return true
-    val j = withContext(Dispatchers.IO) { JSONObject(get(FEED).inputStream.use { it.reader().readText() }) }; val a = j.optJSONObject("android") ?: return false
-    if (!newer(j.getString("version"), BuildConfig.VERSION_NAME) || !a.getString("url").startsWith("https://github.com/Bogg96/penumbra/releases/download/")) { version = null; tell(); return false }
-    url = a.getString("url"); sha = a.getString("sha256"); size = a.getLong("size"); val n = j.optJSONArray("notes"); notes = if (n == null) emptyList() else List(n.length()) { n.getString(it) }; version = j.getString("version"); tell(); return true
+    val releases=withContext(Dispatchers.IO) {
+      org.json.JSONArray(get(FEED).inputStream.bufferedReader().use { it.readText() })
+    }
+    version=null
+    var best=BuildConfig.VERSION_NAME.substringAfterLast("-mobile.","0").toIntOrNull() ?: 0
+    for(i in 0 until releases.length()) {
+      val release=releases.getJSONObject(i)
+      val tag=release.getString("tag_name")
+      if(!tag.startsWith("android-preview-")) continue
+      val build=tag.removePrefix("android-preview-").toIntOrNull() ?: continue
+      if(build<=best) continue
+      val assets=release.getJSONArray("assets")
+      for(j in 0 until assets.length()) {
+        val asset=assets.getJSONObject(j)
+        if(asset.optString("name")!="Penumbra-Android.apk") continue
+        val link=asset.getString("browser_download_url")
+        if(link!="https://github.com/Bogg96/penumbra/releases/download/$tag/Penumbra-Android.apk") continue
+        val digest=asset.optString("digest")
+        if(!digest.matches(Regex("sha256:[a-f0-9]{64}"))) continue
+        version="mobile.$build"
+        best=build
+        url=link
+        sha=digest.removePrefix("sha256:")
+        size=asset.getLong("size")
+        notes=release.optString("body").lines().take(6)
+      }
+    }
+    tell()
+    return version!=null
   }
   fun install(from: Activity) {
     if (version == null || progress >= 0) return; progress = 0; error = null; tell()
     App.scope.launch {
       try {
         val f = withContext(Dispatchers.IO) {
-          val d = File(c.cacheDir, "update"); d.deleteRecursively(); d.mkdirs(); val f = File(d, "Penumbra-TV-$version.apk"); val md = MessageDigest.getInstance("SHA-256"); val h = get(url)
+          val d = File(c.cacheDir, "update"); d.deleteRecursively(); d.mkdirs(); val f = File(d, "Penumbra-Android-$version.apk"); val md = MessageDigest.getInstance("SHA-256"); val h = get(url)
           h.inputStream.use { i -> f.outputStream().use { o -> val b = ByteArray(65536); var got = 0L; while (true) { val n = i.read(b); if (n < 0) break; o.write(b, 0, n); md.update(b, 0, n); got += n; val p = (got * 100 / maxOf(1, size)).toInt().coerceAtMost(99); if (p != progress) { progress = p; App.ui { tell() } } } } }
           if (md.digest().joinToString("") { "%02x".format(it) } != sha) throw Exception("The download was damaged. Try again."); f
         }
@@ -47,7 +73,7 @@ class Updater(private val c: Context) {
   fun mayInstall() = c.packageManager.canRequestPackageInstalls()
   fun askPermission(a: Activity) { val i = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES); try { a.startActivity(Intent(i).setData(Uri.parse("package:" + c.packageName))) } catch (_: Exception) { try { a.startActivity(i) } catch (_: Exception) { } } }
   companion object {
-    const val FEED = "https://github.com/Bogg96/penumbra/releases/latest/download/latest.json"
+    const val FEED = "https://api.github.com/repos/Bogg96/penumbra/releases?per_page=50"
     private fun parts(s: String): List<Int> = s.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
     fun newer(a: String, b: String): Boolean { val x = parts(a); val y = parts(b); for (i in 0..2) { val p = x.getOrElse(i) { 0 }; val q = y.getOrElse(i) { 0 }; if (p != q) return p > q }; return false }
   }

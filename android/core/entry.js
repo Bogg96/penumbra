@@ -12,6 +12,7 @@ const F = {
   discover: async o => { const no = new Set(o.no); const l = o.q ? { items: await films.search(o.kind, o.q), more: false } : o.sort === 'tips' ? { items: await films.tips({ kind: o.kind, genre: o.genre, seen: o.seen, skip: o.no }), more: false } : await films.browse(o); const has = new Set(o.seen.map(i => i.id)); return { more: !!l.more, items: o.q ? l.items : l.items.filter(i => !has.has(i.id) && !no.has(i.id)) } },
   full: i => films.full(i), small: i => films.small(i), genres: () => films.GENRES,
   finished: async o => { const p = names.parse(o.file); const i = await films.identify({ title: p.title, year: p.year, season: p.season, episode: p.episode, anime: o.anime || p.anime, minutes: o.minutes }); return i ? { item: films.small(i), state: films.stage(i, p.season, p.episode), season: p.season, episode: p.episode } : null },
+  mergeLists: require('../../windows/lists').mergeLists,
   torrentSearch: require("../../windows/torrent-search").torrentSearch,
   langs: () => Object.fromEntries(Object.entries(subs.LANGS).map(([k, v]) => [k, v[0]])),
   search: (file, o) => subs.search(file, o),

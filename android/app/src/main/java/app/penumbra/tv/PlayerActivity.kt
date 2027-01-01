@@ -86,6 +86,11 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   private lateinit var skipBox: LinearLayout
 
   // ---------- setting up ----------
+  override fun onConfigurationChanged(c: android.content.res.Configuration) {
+    super.onConfigurationChanged(c)
+    side.layoutParams=side.layoutParams.apply { width=minOf(dp(430),dp(c.screenWidthDp)) }
+    nextBox.layoutParams=nextBox.layoutParams.apply { width=minOf(dp(380),dp(c.screenWidthDp-24)) }
+  }
   override fun onCreate(b: Bundle?) {
     super.onCreate(b)
     item = Now.item ?: run { finish(); return }
@@ -94,7 +99,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     subText = text("", 25f, Color.WHITE, Ui.semi).apply { gravity = Gravity.CENTER; setShadowLayer(6f, 0f, 1f, Color.BLACK) }
     status = text("", 17f, Color.WHITE).apply { gravity = Gravity.CENTER; setPadding(dp(18), dp(12), dp(18), dp(12)); background = Ui.round(0xC011141A.toInt(), dp(8).toFloat()); visibility = View.GONE }
     name = text("", 25f, Color.WHITE, Ui.wide, 1); info = text("", 15f, Ui.DIM, lines = 1); time = text("0:00", 15.5f, Color.WHITE); remain = text("", 15.5f, Ui.DIM); bar = Bar(this)
-    header = col(this) { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xD0000000.toInt(), 0)); setPadding(dp(48), dp(32), dp(48), dp(50)); addView(name); addView(info, lp(FILL, WRAP, t = dp(5))) }
+    header = col(this) { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xD0000000.toInt(), 0)); setPadding(dp(16),dp(12),dp(16),dp(24)); addView(name); addView(info, lp(FILL, WRAP, t = dp(5))) }
     buttons = row(this)
     bar.setOnTouchListener { v,e -> if(e.action == MotionEvent.ACTION_UP && dur>0) { val target=dur*(e.x/v.width).coerceIn(0f,1f); tell { it.command(arrayOf("seek",target.toString(),"absolute")) }; later() }; true }
     ctl = col(this) {
@@ -110,11 +115,25 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
       addView(subText, FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM).apply { setMargins(dp(90), 0, dp(90), dp(38)) })
       addView(header, FrameLayout.LayoutParams(FILL, WRAP, Gravity.TOP)); addView(ctl, FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM)); addView(status, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER)); addView(hint, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(34) })
       addView(skipBox, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(48), dp(56)) })
-      addView(nextBox, FrameLayout.LayoutParams(dp(380), WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(48), dp(60)) }); addView(side, FrameLayout.LayoutParams(dp(430), FILL, Gravity.END))
+      addView(nextBox, FrameLayout.LayoutParams(minOf(dp(380),resources.displayMetrics.widthPixels-dp(24)), WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0,0,dp(12),dp(16)) }); addView(side, FrameLayout.LayoutParams(minOf(dp(430),resources.displayMetrics.widthPixels), FILL, Gravity.END))
     })
     if (Build.VERSION.SDK_INT >= 30) window.insetsController?.hide(WindowInsets.Type.systemBars())
     else { @Suppress("DEPRECATION") window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE }
-    video.isFocusable = false; video.setOnClickListener { if (ctl.visibility == View.VISIBLE) hide() else show() }
+    video.isFocusable=false
+    fun controls() { if(openPanel.isNotEmpty()) closePanel() else if(ctl.visibility==View.VISIBLE) hide() else show() }
+    video.setOnClickListener { controls() }
+    val gestures=android.view.GestureDetector(this,object:android.view.GestureDetector.SimpleOnGestureListener() {
+      override fun onDown(e:MotionEvent)=true
+      override fun onSingleTapConfirmed(e:MotionEvent):Boolean {
+        if(openPanel.isEmpty() && Settings.b("tapPause")) toggle() else video.performClick()
+        return true
+      }
+      override fun onDoubleTap(e:MotionEvent):Boolean {
+        when { openPanel.isNotEmpty()->closePanel(); e.x<video.width*.33f->seek(-1,0); e.x>video.width*.67f->seek(1,0); else->controls() }
+        return true
+      }
+    })
+    video.setOnTouchListener { _,e -> gestures.onTouchEvent(e); true }
     startEngine(); video.holder.addCallback(this); say("Opening"); drawTitle(); drawButtons(); show()
     App.scope.launch { while (!isDestroyed) { delay(1000); tick() } }
   }
@@ -133,6 +152,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     opt("tls-verify", "yes"); opt("tls-ca-file", File(d, "ca.pem").path); opt("cache", "yes"); opt("demuxer-max-bytes", "96MiB"); opt("demuxer-max-back-bytes", "32MiB"); opt("network-timeout", "120")
     opt("force-window", "no"); opt("idle", "yes"); opt("keep-open", "yes"); opt("hr-seek", "yes"); opt("osd-level", "0")
     opt("sub-auto", "fuzzy"); opt("sub-file-paths", "Subs:subs:Subtitles:subtitles"); opt("slang", Settings.langs().joinToString(",")); opt("sub-ass-override", "scale"); opt("reset-on-next-file", "sub-delay,audio-delay,speed")
+    if(Settings.s("audioLang").isNotBlank()) opt("alang",Settings.s("audioLang"))
+    opt("volume",Settings.i("volume").toString())
     if (Settings.b("passthrough")) opt("audio-spdif", "ac3,eac3,dts-hd,truehd")
     m.requestLogMessages("warn"); m.addLogObserver(object : MPVLib.LogObserver { override fun logMessage(prefix: String, level: Int, text: String) { Log.i(TAG, "mpv $prefix: ${text.trim()}") } })
     m.init(); m.addObserver(this)
@@ -283,6 +304,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     try { if (Build.VERSION.SDK_INT >= 31) s.setFrameRate(fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS) else s.setFrameRate(fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) } catch (e: Exception) { Log.w(TAG, "frame rate", e) }
   }
   private fun applyPicture() {
+    for(key in listOf("tone-mapping","scale","dscale","deinterlace")) set(key,Settings.s(key))
+    set("deband",if(Settings.b("deband")) "yes" else "no")
     val a = "Anime4K_"; val ds = listOf(a + "AutoDownscalePre_x2", a + "AutoDownscalePre_x4"); val l = ArrayList<String>()
     when (Settings.s("anime")) {
       "fast" -> { l += a + "Clamp_Highlights"; l += a + "Restore_CNN_S"; l += a + "Upscale_CNN_x2_S" }
@@ -295,6 +318,10 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     for (k in listOf("saturation", "contrast", "brightness", "gamma")) set(k, Settings.i(k).toString()); set("panscan", if (Settings.b("fill")) "1.0" else "0.0")
   }
   private fun applySubs() {
+    set("sub-bold",if(Settings.b("bold")) "yes" else "no")
+    set("sub-font",Settings.s("subFont"))
+    set("sub-ass-override",if(Settings.b("overrideAss")) "force" else "scale")
+    subText.setTypeface(android.graphics.Typeface.create(Settings.s("subFont"),if(Settings.b("bold")) 1 else 0))
     val box = Settings.b("subBox"); set("sub-font-size", Settings.i("subSize").toString()); set("sub-pos", Settings.i("subPos").toString()); set("sub-color", Settings.s("subColor")); set("sub-border-style", if (box) "background-box" else "outline-and-shadow"); set("sub-back-color", if (box) "#B0000000" else "#80000000")
     subText.textSize = Settings.i("subSize") * .55f; subText.translationY = -dp((100 - Settings.i("subPos")) * 5).toFloat(); try { subText.setTextColor(Color.parseColor(Settings.s("subColor"))) } catch (_: Exception) { }
   }
@@ -330,6 +357,11 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     val had = buttons.focusedChild?.tag; buttons.removeAllViews()
     fun add(tag: String, s: String, i: Int, on: Boolean = false, f: () -> Unit) { val p = pill(s, i, on) { f(); later() }; p.tag = tag; if (s.isEmpty()) p.contentDescription = tag; buttons.addView(p, lp(WRAP, WRAP, r = dp(10))) }
     add("Play or pause", "", if (paused) R.drawable.i_play else R.drawable.i_pause) { toggle() }
+    add("rotate","Rotate",0) {
+      requestedOrientation=if(requestedOrientation==android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT || requestedOrientation==android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER else if(resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT)
+        android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+      toast(if(requestedOrientation==android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER) "Auto rotation" else "Orientation locked · tap Rotate again for auto")
+    }
     add("cast", "Play on TV", R.drawable.i_link) { sender.choose(item.url,item.title,item.name) { pause(true) } }
     if (next(-1) != null) add("Previous", "", R.drawable.i_prev) { next(-1)?.let { play(it.first) } }; if (next() != null) add("Next", "", R.drawable.i_next) { next()?.let { play(it.first) } }
     here?.let { h -> add("skip", "Skip ${h.kind}", R.drawable.i_next, true) { skip(h); hide() } }
@@ -362,8 +394,20 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
     val old = side.getChildAt(0) as? LinearLayout; val at = old?.let { b -> (0 until b.childCount).firstOrNull { b.getChildAt(it).isFocused } }; val label = at?.let { (old.getChildAt(it).tag as? Item)?.title }; val y = side.scrollY
     val (t, l) = when (openPanel) { "subs" -> "Subtitles" to subItems(); "sound" -> "Sound" to soundItems(); "picture" -> "Picture" to pictureItems(); else -> return }
     val c = col(this); c.addView(text(t, 22f, Color.WHITE, Ui.wide), lp(WRAP, WRAP, l = dp(14), b = dp(10)))
+    c.addView(pill("Done") { closePanel() })
+    c.addView(text("Tap the left or right half of a row to decrease or increase its value.",13f,Ui.DIM))
     for (x in l) if (x.head) c.addView(text(x.title, 14.5f, Ui.DIM, Ui.semi), lp(WRAP, WRAP, l = dp(14), t = dp(16), b = dp(6))) else {
       val r = RowView(this); r.show(x); r.tag = x
+      if(x.step!=null && !x.idle) {
+        r.setOnTouchListener { view,event ->
+          if(event.action==MotionEvent.ACTION_UP) {
+            x.step.invoke(if(event.x<view.width/2f) -1 else 1)
+            drawPanel()
+          }
+          true
+        }
+        r.setOnClickListener { x.step.invoke(1); drawPanel() }
+      }
       if (x.step != null) r.setOnKeyListener { _, k, e -> val d = when (k) { KeyEvent.KEYCODE_DPAD_LEFT -> -1; KeyEvent.KEYCODE_DPAD_RIGHT -> 1; else -> 0 }; if (d != 0 && e.action == KeyEvent.ACTION_DOWN) { x.step.invoke(d); drawPanel() }; d != 0 }
       c.addView(r, lp(FILL, WRAP, b = dp(2)))
     }
@@ -379,11 +423,11 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   private fun pct(v: Double) = if (v <= 0) "Off" else "${Math.round(v * 100)}%"
   private fun pictureItems(): List<Item> {
     val l = ArrayList<Item>(); val p = { applyPicture() }; val hdr = tvHdr() && Settings.s("hdr") == "tv"
-    l += Item("HDR films", when { !tvHdr() -> "The TV does not report HDR to this box, so HDR films are converted to a normal picture."; hdr -> "The TV gets real HDR and shows it itself. Anime4K and the colour controls rest during HDR films."; else -> "Converted to a normal picture, so Anime4K and all controls work." }, value = if (hdr) "TV's own HDR" else "Converted", idle = !tvHdr()) { if (tvHdr()) { Settings["hdr"] = if (hdr) "map" else "tv"; chooseOutput(); drawPanel(); drawButtons() } }
+    l += Item("HDR films", when { !tvHdr() -> "This screen does not support native HDR, so HDR films are converted to a normal picture."; hdr -> "This display handles HDR directly. Anime4K and the colour controls rest during HDR films."; else -> "Converted to a normal picture, so Anime4K and all controls work." }, value = if (hdr) "Native HDR" else "Converted", idle = !tvHdr()) { if (tvHdr()) { Settings["hdr"] = if (hdr) "map" else "tv"; chooseOutput(); drawPanel(); drawButtons() } }
     fun rest(x: Item) { l += if (tvOutput) Item(x.title, "", x.icon, x.value, x.on, idle = true) { } else x }
     val modes = listOf("off" to "Off", "fast" to "Fast", "good" to "Good", "best" to "Best"); val m = modes.indexOfFirst { it.first == Settings.s("anime") }.coerceAtLeast(0)
     l += Item("Sharpening", head = true)
-    rest(Item("Anime4K", "Sharpens anime. Good and Best need a strong box, such as an Nvidia Shield. Go down a step if the picture stutters.", value = "‹  ${modes[m].second}  ›", step = { d -> val to = modes[(m + d).coerceIn(0, 3)].first; if (to != "off" && Settings.b("animeAuto") && Settings.s("look") == "film") { Settings.show(item.title, "anime", true); Settings.look("anime"); isAnime = true }; Settings["anime"] = to; applyPicture(); drawButtons() }) { })
+    rest(Item("Anime4K", "Sharpens anime. Higher quality needs a faster GPU. Go down a step if the picture stutters.", value = "‹  ${modes[m].second}  ›", step = { d -> val to = modes[(m + d).coerceIn(0, 3)].first; if (to != "off" && Settings.b("animeAuto") && Settings.s("look") == "film") { Settings.show(item.title, "anime", true); Settings.look("anime"); isAnime = true }; Settings["anime"] = to; applyPicture(); drawButtons() }) { })
     if (Settings.b("animeAuto") && !tvOutput) l += Item(if (Settings.s("look") == "anime") "These settings are for anime" else "These settings are for films and series", head = true)
     rest(adjust("sharpness", "Sharpness", "Works on every video.", 0.0, 2.0, .1, ::pct, p)); l += Item("Colour", head = true)
     rest(adjust("vibrance", "Vibrancy", "Lifts dull colours and leaves strong ones alone.", 0.0, 2.0, .1, ::pct, p)); rest(adjust("saturation", "Saturation", "", -100.0, 100.0, 5.0, ::signed, p)); rest(adjust("contrast", "Contrast", "", -50.0, 50.0, 2.0, ::signed, p)); rest(adjust("brightness", "Brightness", "", -50.0, 50.0, 2.0, ::signed, p)); rest(adjust("gamma", "Midtones", "", -50.0, 50.0, 2.0, ::signed, p))
@@ -403,7 +447,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback, MPVLib.EventObserver 
   private fun subItems(): List<Item> {
     val l = ArrayList<Item>(); val ts = tracks("sub"); val pictures = listOf("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle")
     l += Item("Off", value = if (ts.none { it.selected }) "On" else null) { set("sid", "no"); redraw() }
-    for (t in ts) l += Item(langName(t.lang), listOf(t.title, if (t.external) "" else "In the film", if (tvOutput && t.codec in pictures) "Picture subtitle, not shown with the TV's own HDR" else "").filter { it.isNotEmpty() }.joinToString("  "), value = if (t.selected) "On" else null) { set("sid", t.id.toString()); redraw() }
+    for (t in ts) l += Item(langName(t.lang), listOf(t.title, if (t.external) "" else "In the film", if (tvOutput && t.codec in pictures) "Picture subtitle, not shown with the Native HDR" else "").filter { it.isNotEmpty() }.joinToString("  "), value = if (t.selected) "On" else null) { set("sid", t.id.toString()); redraw() }
     val d = mpv?.getPropertyDouble("sub-delay") ?: 0.0; l += Item("Timing and look", head = true)
     l += Item("Timing", "Right if the text comes too early, left if it comes too late.", value = "‹  ${if (d > 0) "+" else ""}${String.format(Locale.ROOT, "%.1f", d)} s  ›", step = { x -> mpv?.setPropertyDouble("sub-delay", Math.round((d + x * .1) * 10) / 10.0) }) { }
     l += adjust("subSize", "Size", "", 20.0, 90.0, 5.0, { it.toInt().toString() }, ::applySubs); l += adjust("subPos", "Height on screen", "", 50.0, 100.0, 5.0, { if (it >= 100) "Bottom" else "${(100 - it).toInt()}% up" }, ::applySubs); l += flip("subBox", "Dark box behind the text", "", ::applySubs)

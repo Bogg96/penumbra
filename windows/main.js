@@ -277,6 +277,26 @@ const known = l => l.map(i => ({ ...i, state: mine.items[i.id]?.state || (mine.n
 const DISCOVER = {
   discover: async o => { importSeen(); if (o.sort === 'tips') { const l = byTime(); return { items: await films.tips({ kind: o.kind, genre: o.genre, seen: l, skip: Object.keys(mine.no) }), more: false, seen: l.filter(i => i.kind === o.kind).length } } const r = await films.browse(o); return { more: r.more, items: known(r.items).filter(i => !i.state) } },
   discoverSearch: async (kind, q) => known(await films.search(kind, q)), discoverFull: async i => ({ ...await films.full(i), why: i.why, state: mine.items[i.id]?.state || '' }), genres: () => films.GENRES,
+  exportLists: async () => {
+    const r = await dialog.showSaveDialog(ui, { defaultPath: 'Penumbra-lists.json', filters: [{ name: 'Penumbra lists', extensions: ['json'] }] })
+    if (r.canceled) return
+    const data = JSON.stringify({ format: 'penumbra-lists', version: 1, items: mine.items, no: mine.no })
+    await fs.promises.writeFile(r.filePath, data)
+    return 'Exported Watched and Not for me'
+  },
+  importLists: async () => {
+    const r = await dialog.showOpenDialog(ui, { properties: ['openFile'], filters: [{ name: 'Penumbra lists', extensions: ['json'] }] })
+    if (r.canceled) return
+    const file = r.filePaths[0]
+    if ((await fs.promises.stat(file)).size > 32 * 1024 * 1024) throw Error('List file exceeds 32 MB')
+    const data = JSON.parse(await fs.promises.readFile(file, 'utf8'))
+    const merged = require('./lists').mergeLists(mine, data)
+    fs.writeFileSync(LIST + '.new', JSON.stringify({ ...mine, ...merged }))
+    fs.renameSync(LIST + '.new', LIST)
+    Object.assign(mine, merged)
+    push('list', counts())
+    return 'Lists merged. ' + Object.keys(mine.items).length + ' watched or started, ' + Object.keys(mine.no).length + ' not for me'
+  },
   mark, watched: () => { importSeen(); return { items: byTime(), no: Object.keys(mine.no).length } }, showAgain: () => { mine.no = {}; saveList() }, country: () => (app.getLocaleCountryCode() || '').toLowerCase()
 }
 

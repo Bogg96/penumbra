@@ -1,5 +1,10 @@
 # What is new
 
+## 1.6.1
+- Android phones and tablets now have full-screen torrent search with sortable results, separate file details and playback confirmation.
+- Use Settings → General on Windows and Android phones to export or import Watched and Not for me together.
+- Phone users upgrading from preview 5 should install Penumbra-Android.apk manually once. Future updates follow regular releases.
+
 ## 1.6.0
 - New Windows torrent downloads are organized by title. Episodes go under the show, season and episode, whether you choose one episode or open a series pack.
 - The folder button opens the selected video's folder. Matching subtitles go beside the video, and existing downloads stay in place.

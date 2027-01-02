@@ -29,13 +29,13 @@ class Updater(private val c: Context) {
       org.json.JSONArray(get(FEED).inputStream.bufferedReader().use { it.readText() })
     }
     version=null
-    var best=BuildConfig.VERSION_NAME.substringAfterLast("-mobile.","0").toIntOrNull() ?: 0
+    var best=BuildConfig.VERSION_NAME.substringBefore("-mobile.")
     for(i in 0 until releases.length()) {
       val release=releases.getJSONObject(i)
       val tag=release.getString("tag_name")
-      if(!tag.startsWith("android-preview-")) continue
-      val build=tag.removePrefix("android-preview-").toIntOrNull() ?: continue
-      if(build<=best) continue
+      if(release.optBoolean("prerelease") || !tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+"))) continue
+      val build=tag.removePrefix("v")
+      if(!newer(build,best)) continue
       val assets=release.getJSONArray("assets")
       for(j in 0 until assets.length()) {
         val asset=assets.getJSONObject(j)
@@ -44,7 +44,7 @@ class Updater(private val c: Context) {
         if(link!="https://github.com/Bogg96/penumbra/releases/download/$tag/Penumbra-Android.apk") continue
         val digest=asset.optString("digest")
         if(!digest.matches(Regex("sha256:[a-f0-9]{64}"))) continue
-        version="mobile.$build"
+        version=build
         best=build
         url=link
         sha=digest.removePrefix("sha256:")

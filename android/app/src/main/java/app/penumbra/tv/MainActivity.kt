@@ -179,31 +179,134 @@ class MainActivity : Activity() {
   }
   private fun warm() { App.scope.launch(Dispatchers.IO) { App.torrents.warm() } }
   private fun searchIndex(initial:String = "") {
-    val input = EditText(this).apply { setText(initial); hint = "Title or episode"; setSingleLine() }
-    val sources = arrayOf("Nyaa","APIBay","1337x","Knaben","Torrents-CSV","YTS")
-    android.app.AlertDialog.Builder(this).setTitle("Search torrents").setView(input)
-      .setPositiveButton("Choose source") { _,_ ->
-        val query = input.text.toString().trim()
-        if (query.isNotEmpty()) android.app.AlertDialog.Builder(this)
-          .setTitle("Send query to…").setItems(sources) { _,index ->
-            toast("Searching " + sources[index])
-            App.scope.launch {
-              try {
-                val results = Core.torrents(sources[index],query)
-                if (isFinishing || isDestroyed) return@launch
-                val rows = List(results.length()) { results.getJSONObject(it) }.sortedByDescending { it.optInt("seeds") }
-                if (rows.isEmpty()) toast("No results") else {
-                  val labels = rows.map { it.optInt("seeds").toString() + " seeds · " + bytes(it.optLong("size")) + "\\n" + it.getString("name") }
-                  android.app.AlertDialog.Builder(this@MainActivity).setTitle(sources[index])
-                    .setItems(labels.toTypedArray()) { _,i ->
-                      val r = rows[i]
-                      torrent("magnet:?xt=urn:btih:" + r.getString("hash") + "&dn=" + Uri.encode(r.getString("name")))
-                    }.show()
-                }
-              } catch(e:Exception) { if (!isDestroyed) toast(e.message ?: "Search failed") }
-            }
-          }.show()
-      }.setNegativeButton("Cancel",null).show()
+    val dialog = android.app.Dialog(this,R.style.Penumbra)
+    val input = EditText(this).apply {
+      setSingleLine()
+      imeOptions=EditorInfo.IME_ACTION_SEARCH
+      hint="Film, series or episode"
+      setText(initial)
+      textSize=16f
+      setTextColor(Color.WHITE)
+      setHintTextColor(Ui.DIM)
+    }
+    val sources=listOf("Nyaa","APIBay","1337x","Knaben","Torrents-CSV","YTS")
+    val prefs=getSharedPreferences("search",MODE_PRIVATE)
+    var source=prefs.getString("source",null)?.takeIf { it in sources } ?: "1337x"
+    val resultList=android.widget.ListView(this).apply {
+      dividerHeight=dp(8)
+      isVerticalScrollBarEnabled=true
+      clipToPadding=false
+      setPadding(dp(12),dp(4),dp(12),dp(16))
+    }
+    val status=text("Choose a source and tap Search",14f,Ui.DIM)
+    val sort=pill("Seeds ▾") {}
+    val provider=pill("$source ▾") {}
+    var order=0
+    var pending:Job?=null
+    var results=emptyList<JSONObject>()
+    var shown=emptyList<JSONObject>()
+    val adapter=object:android.widget.BaseAdapter() {
+      override fun getCount()=shown.size
+      override fun getItem(i:Int)=shown[i]
+      override fun getItemId(i:Int)=i.toLong()
+      override fun getView(i:Int,old:View?,parent:ViewGroup):View {
+        val x=shown[i]
+        val name=x.getString("name")
+        val quality=Regex("(?i)(2160p|1080p|720p|480p|4K)").find(name)?.value?.uppercase()
+        val info=listOfNotNull(quality,bytes(x.optLong("size")),x.optInt("seeds").toString()+" seeds").joinToString("   ·   ")
+        return col(this@MainActivity) {
+          background=Ui.round(Ui.RAISE,dp(12).toFloat())
+          setPadding(dp(14),dp(12),dp(14),dp(14))
+          addView(text(info,14f,Ui.FLARE,Ui.semi),lp(FILL,WRAP))
+          addView(text(name.replace('.',' '),15f,Color.WHITE,lines=3),lp(FILL,WRAP,t=dp(6)))
+        }
+      }
+    }
+    resultList.adapter=adapter
+    fun render() {
+      shown=when(order) {
+        1 -> results.sortedBy { it.optLong("size") }
+        2 -> results.sortedByDescending { it.optLong("size") }
+        else -> results.sortedByDescending { it.optInt("seeds") }
+      }
+      adapter.notifyDataSetChanged()
+      resultList.setSelection(0)
+    }
+    fun clear() { pending?.cancel(); results=emptyList(); render() }
+    resultList.setOnItemClickListener { _,_,i,_ ->
+      val x=shown[i]
+      Sheet(this,"Open torrent").note(x.getString("name"),Color.WHITE)
+        .note(bytes(x.optLong("size"))+" · "+x.optInt("seeds")+" seeds · "+source)
+        .buttons("Play" to {
+          dialog.dismiss()
+          torrent("magnet:?xt=urn:btih:"+x.getString("hash")+"&dn="+Uri.encode(x.getString("name")))
+        },"Back to results" to {}).show()
+    }
+    val orders=listOf("Seeds","Smallest","Largest")
+    sort.setOnClickListener {
+      android.widget.PopupMenu(this,sort).apply {
+        orders.forEach { menu.add(it) }
+        setOnMenuItemClickListener { item ->
+          order=orders.indexOf(item.title.toString())
+          (sort.getChildAt(0) as android.widget.TextView).text=orders[order]+" ▾"
+          render(); true
+        }
+      }.show()
+    }
+    provider.setOnClickListener {
+      android.widget.PopupMenu(this,provider).apply {
+        sources.forEach { menu.add(it) }
+        setOnMenuItemClickListener { item ->
+          source=item.title.toString()
+          prefs.edit().putString("source",source).apply()
+          (provider.getChildAt(0) as android.widget.TextView).text=source+" ▾"
+          clear(); status.text="Tap Search to use $source"; true
+        }
+      }.show()
+    }
+    fun runSearch() {
+      val query=input.text.toString().trim()
+      if(query.isEmpty()) { input.error="Enter a title"; return }
+      getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken,0)
+      input.clearFocus()
+      clear()
+      status.text="Searching $source…"
+      pending=App.scope.launch {
+        try {
+          val data=if(BuildConfig.DEBUG && query=="LayoutTest") org.json.JSONArray().apply {
+            for(n in 1..25) put(JSONObject().put("name","Test.Feature.1994.2160p.BluRay.HEVC.10bit.HDR.Audio.Remastered.Extended.Edition.Part.$n").put("size",n*1000000000L).put("seeds",n))
+          } else Core.torrents(source,query)
+          if(!dialog.isShowing || isDestroyed) return@launch
+          results=List(data.length()) { data.getJSONObject(it) }
+          render()
+          status.text=if(results.isEmpty()) "No results · try another source" else "${results.size} results · tap for details"
+        } catch(e:kotlinx.coroutines.CancellationException) { throw e }
+        catch(e:Exception) { status.text=e.message ?: "Search failed · try again" }
+      }
+    }
+    input.setOnEditorActionListener { _,action,_ -> if(action==EditorInfo.IME_ACTION_SEARCH) { runSearch(); true } else false }
+    val body=col(this) {
+      setBackgroundColor(Color.parseColor("#080B10"))
+      addView(row(context) {
+        addView(pill("Close") { dialog.dismiss() })
+        addView(text("Search torrents",19f,Color.WHITE,Ui.semi),lp(0,WRAP,1f,l=dp(14)))
+      },lp(FILL,dp(52),l=dp(12)))
+      addView(row(context) {
+        addView(input,lp(0,FILL,1f,r=dp(8)))
+        addView(pill("Search",main=true) { runSearch() })
+      },lp(FILL,dp(52),l=dp(12),r=dp(12)))
+      addView(row(context) {
+        addView(provider,lp(0,dp(46),1f,r=dp(8)))
+        addView(sort,lp(0,dp(46),1f))
+      },lp(FILL,dp(54),l=dp(12),r=dp(12)))
+      addView(status,lp(FILL,WRAP,l=dp(14),t=dp(4),b=dp(8),r=dp(12)))
+      addView(resultList,lp(FILL,0,1f))
+    }
+    dialog.setContentView(body)
+    dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+    dialog.setOnDismissListener { pending?.cancel() }
+    dialog.show()
+    dialog.window?.setLayout(FILL,FILL)
   }
   private fun askLink() {
     warm()

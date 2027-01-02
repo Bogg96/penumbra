@@ -1,14 +1,17 @@
 # Penumbra
 
-A video player for Windows and Android TV. Playback runs on [mpv](https://mpv.io), with settings you can see instead of shortcuts you have to remember.
+A video player for Windows, Android phones and tablets, and Android TV. Playback runs on [mpv](https://mpv.io), with settings you can see instead of shortcuts you have to remember.
 
 ## Install
 
 | | |
 |---|---|
 | **Windows 10 or 11** | Download [Penumbra-Setup.exe](https://github.com/Bogg96/penumbra/releases/latest/download/Penumbra-Setup.exe) and run it. Windows may warn that it does not know the publisher: choose "More info", then "Run anyway". |
-| **Android TV, Google TV, Fire TV** | Install [Penumbra-TV.apk](https://github.com/Bogg96/penumbra/releases/latest/download/Penumbra-TV.apk). The "Downloader" app on the TV can open that link. |
+| **Android phones and tablets** | Install [Penumbra-Android.apk](https://github.com/Bogg96/penumbra/releases/latest/download/Penumbra-Android.apk) for touch controls and portrait or landscape viewing. Requires Android 8 or later on ARM. |
+| **Android TV, Google TV, Fire TV** | For TVs only. Install [Penumbra-TV.apk](https://github.com/Bogg96/penumbra/releases/latest/download/Penumbra-TV.apk). The "Downloader" app on the TV can open that link. |
 | **Samsung, LG and other smart TVs** | Nothing to install. Use "Play on TV" in the Windows version while both are on the same network. |
+
+If your phone shows **This TV** or **Send from phone**, you have the TV edition. Install the phone APK above and choose **Update**. Both editions share the same app ID, so keep the existing installation to preserve your data.
 
 New versions show up inside the program as an Update button.
 

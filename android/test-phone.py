@@ -9,7 +9,7 @@ def find(label, tap=False):
         labels=[]
         for node in root.iter('node'):
             labels.extend([node.get('text'),node.get('content-desc')])
-            if label in labels[-2:]:
+            if label in labels[-2:] or (node.get('content-desc') or '').startswith(label+', '):
                 x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
                 print(label,x,y,r,b,flush=True)
                 if tap: shell('input','tap',(x+r)//2,(y+b)//2)
@@ -37,14 +37,14 @@ find('Apply',True)
 print('Phone navigation, rotation and touch settings passed')
 
 shell('appops','set','app.penumbra.tv','MANAGE_EXTERNAL_STORAGE','allow')
-shell('screenrecord','--size','480x800','--time-limit','4','/sdcard/Movies/Rotation.mp4')
+
 shell('am','start','-W','-a','android.intent.action.VIEW','-d','file:///sdcard/Movies/Rotation.mp4','-t','video/mp4','-n','app.penumbra.tv/.MainActivity')
 time.sleep(3)
 for n in [0,1,0]:
     shell('settings','put','system','user_rotation',n)
     time.sleep(2)
     activities=shell('dumpsys','activity','activities')
-    assert any('ResumedActivity' in line and 'PlayerActivity' in line for line in activities.splitlines()),activities[:600]
+    assert any('resumedactivity' in line.lower() and 'PlayerActivity' in line for line in activities.splitlines()),activities[:600]
     shell('uiautomator','dump','/sdcard/test.xml')
     root=ET.fromstring(shell('cat','/sdcard/test.xml'))
     x,y,r,b=map(int,re.findall(r'\d+',root.find('node').get('bounds')))

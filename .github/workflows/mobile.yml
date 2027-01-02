@@ -29,25 +29,11 @@ jobs:
         with: { distribution: temurin, java-version: '21' }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: '22' }
-      - name: Boot phone and build test APK
-        run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          sudo chmod 666 /dev/kvm
-          sdkmanager "system-images;android-33;google_apis;x86_64" "emulator" >/dev/null
-          echo no | avdmanager create avd -n phone -k "system-images;android-33;google_apis;x86_64" --device pixel_5
-          "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > /tmp/phone.log 2>&1 &
-          VARIANT=assembleDebug android/build.sh out -Pabis=x86_64
-          adb wait-for-device
-          until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done
-          adb shell input keyevent 82
-          adb install out/app-debug.apk
-          adb shell settings put system accelerometer_rotation 0
-          adb shell settings put system user_rotation 0
-          adb shell am start -W -n app.penumbra.tv/.MainActivity
-          sleep 4
-          python3 android/test-phone.py
-      - if: failure()
-        run: $ANDROID_HOME/platform-tools/adb logcat -d -b crash | tail -80
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg && ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x240:r=24 -t 90 -c:v libx264 -preset ultrafast Rotation.mp4
+      - run: VARIANT=assembleDebug android/build.sh out -Pabis=x86_64
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with: { api-level: 34, target: google_apis, arch: x86_64, cores: 4, ram-size: 4096M, heap-size: 512M, disk-size: 6000M, emulator-options: '-no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -skin 1080x1920 -prop qemu.sf.lcd_density=420', script: 'bash android/run-phone.sh' }
   windows:
     runs-on: ubuntu-latest
     steps:

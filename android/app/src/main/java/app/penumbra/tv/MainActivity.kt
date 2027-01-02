@@ -213,12 +213,12 @@ class MainActivity : Activity() {
         val x=shown[i]
         val name=x.getString("name")
         val quality=Regex("(?i)(2160p|1080p|720p|480p|4K)").find(name)?.value?.uppercase()
-        val info=listOfNotNull(quality,bytes(x.optLong("size")),x.optInt("seeds").toString()+" seeds").joinToString("   ·   ")
+        val info=listOfNotNull(quality,bytes(x.optLong("size")),if(x.optInt("seeds")==1) "1 seed" else x.optInt("seeds").toString()+" seeds").joinToString("   ·   ")
         return col(this@MainActivity) {
           background=Ui.round(Ui.RAISE,dp(12).toFloat())
           setPadding(dp(14),dp(12),dp(14),dp(14))
           addView(text(info,14f,Ui.FLARE,Ui.semi),lp(FILL,WRAP))
-          addView(text(name.replace('.',' '),15f,Color.WHITE,lines=3),lp(FILL,WRAP,t=dp(6)))
+          addView(text(name.replace(Regex("(?<![0-9])[.](?![0-9])")," "),15f,Color.WHITE,lines=3),lp(FILL,WRAP,t=dp(6)))
         }
       }
     }
@@ -248,6 +248,7 @@ class MainActivity : Activity() {
         orders.forEach { menu.add(it) }
         setOnMenuItemClickListener { item ->
           order=orders.indexOf(item.title.toString())
+          sort.contentDescription=orders[order]+" ▾"
           (sort.getChildAt(0) as android.widget.TextView).text=orders[order]+" ▾"
           render(); true
         }
@@ -258,6 +259,7 @@ class MainActivity : Activity() {
         sources.forEach { menu.add(it) }
         setOnMenuItemClickListener { item ->
           source=item.title.toString()
+          provider.contentDescription=source+" ▾"
           prefs.edit().putString("source",source).apply()
           (provider.getChildAt(0) as android.widget.TextView).text=source+" ▾"
           clear(); status.text="Tap Search to use $source"; true

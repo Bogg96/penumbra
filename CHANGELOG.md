@@ -1,5 +1,10 @@
 # What is new
 
+## 1.6.2
+- Android phones now have a fixed search icon in Discover and Watched. One search covers films, series and anime.
+- Select an entire show, a season or a specific episode in torrent search. Available episode guides supply titles and numbers. Manual entry is also available.
+- The player checks files in packs against the episode selection and asks when there is no unique match.
+
 ## 1.6.1
 - Android phones and tablets now have full-screen torrent search with sortable results, separate file details and playback confirmation.
 - Use Settings → General on Windows and Android phones to export or import Watched and Not for me together.

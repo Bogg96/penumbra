@@ -59,6 +59,10 @@ class MainActivity : Activity() {
       addView(row(context) {
         addView(pill("Menu") { drawer.visibility = View.VISIBLE })
         addView(head,lp(0,WRAP,1f))
+        addView(pill("",android.R.drawable.ic_menu_search) { ask() }.apply {
+          contentDescription="Find a title"
+          searchButton=this
+        },lp(dp(48),dp(48),r=dp(6)))
         addView(pill("",R.drawable.i_gear) { section=""; open("settings") }.apply { contentDescription="Settings" })
       },lp(FILL,dp(54)))
       addView(filters)
@@ -100,7 +104,9 @@ class MainActivity : Activity() {
   private fun open(s: String) { screen = s; dir = null; drawRail(); reload(0) }
   private fun openDir(d: File, from: File? = null) { screen = "dir"; dir = d; drawRail(); reload(0, from) }
 
+  private lateinit var searchButton:View
   private fun reload(focus: Int = -1, from: File? = null) {
+    searchButton.visibility=if(screen=="discover" || screen=="watched") View.VISIBLE else View.GONE
     job?.cancel(); val w = screen == "discover" || screen == "watched"; wall.visibility = if (w) View.VISIBLE else View.GONE; filters.visibility = wall.visibility; list.visibility = if (w) View.GONE else View.VISIBLE
     when (screen) {
       "discover" -> { drawFilters(); discover(false, focus >= 0); App.scope.launch { Seen.import { if (screen == "watched") reload() } } }
@@ -117,18 +123,40 @@ class MainActivity : Activity() {
   private val KINDS = listOf("film" to "Films", "series" to "Series", "anime" to "Anime"); private val SORTS = listOf("tips" to "For you", "popular" to "Popular", "top" to "Best rated", "new" to "New")
   private fun land(i: Int) { wall.scrollToPosition(i); wall.post { wall.findViewHolderForAdapterPosition(i)?.itemView?.requestFocus() } }
   private fun drawFilters() {
-    val had = filters.findFocus()?.tag; filters.removeAllViews(); var line = row(this); filters.addView(android.widget.HorizontalScrollView(this).apply { addView(line) }, lp(FILL, WRAP))
+    val had = filters.findFocus()?.tag; filters.removeAllViews(); if(screen=="discover" && query.isNotEmpty()) { filters.addView(pill("×   "+query) { query=""; reload() },lp(FILL,dp(46))); return }; var line = row(this); filters.addView(android.widget.HorizontalScrollView(this).apply { addView(line) }, lp(FILL, WRAP))
     fun add(tag: String, name: String, on: Boolean, gap: Boolean = false, f: () -> Unit) { val p = pill(name, main = on) { f() }; p.tag = tag; p.minimumHeight = dp(38); line.addView(p, lp(WRAP, WRAP, l = if (gap) dp(14) else 0, r = dp(6))) }
-    if (screen == "watched") { for ((k, t) in listOf("" to "All") + KINDS) add("k$k", t, seenKind == k) { seenKind = k; reload() }; add("find", "Add something", false, true) { ask() } }
-    else { for ((k, t) in KINDS) add("k$k", t, kind == k) { kind = k; genre = ""; query = ""; reload() }; add("genre", genre.ifEmpty { "All genres" }, genre.isNotEmpty(), true) { askGenre() }; add("find", if (query.isEmpty()) "Find a title" else "\"${query.take(24)}\"", query.isNotEmpty()) { ask() }
+    if (screen == "watched") { for ((k, t) in listOf("" to "All") + KINDS) add("k$k", t, seenKind == k) { seenKind = k; reload() } }
+    else { for ((k, t) in KINDS) add("k$k", t, kind == k) { kind = k; genre = ""; query = ""; reload() }; add("genre", genre.ifEmpty { "All genres" }, genre.isNotEmpty(), true) { askGenre() }
       line = row(this); filters.addView(android.widget.HorizontalScrollView(this).apply { addView(line) }, lp(FILL, WRAP, t = dp(6))); for ((k, t) in SORTS) add("s$k", t, sort == k && query.isEmpty()) { sort = k; query = ""; reload() } }
     if (had != null) filters.findViewWithTag<View>(had)?.requestFocus()
   }
   private fun askGenre() { App.scope.launch { if (genres.length() == 0) genres = Core.genres(); val g = listOf("") + genres.getJSONArray(kind).words(40); lateinit var s: Sheet; s = Sheet(this@MainActivity, "Genre").choices(g.map { x -> Item(x.ifEmpty { "All genres" }, value = if (x == genre) "Now" else null) { s.close(); genre = x; query = ""; reload() } }, g.indexOf(genre).coerceAtLeast(0)).show() } }
   private fun ask() {
     val e = EditText(this).apply { hint = "Title"; setText(if (screen == "discover") query else ""); setTextColor(Color.WHITE); setHintTextColor(Ui.DIM); textSize = 16f; background = Ui.round(Ui.RAISE, dp(6).toFloat()); setPadding(dp(14), dp(12), dp(14), dp(12)); maxLines = 1; inputType = InputType.TYPE_CLASS_TEXT; imeOptions = EditorInfo.IME_ACTION_SEARCH }
-    val go = { k: String -> val q = e.text.toString().trim(); if (q.isNotEmpty()) { kind = k; query = q; if (screen != "discover") open("discover") else reload() } }
-    lateinit var s: Sheet; s = Sheet(this, "Find a title").note("Search results also show what you have seen, so you can tick or untick it.").view(e).buttons("Films" to { go("film") }, "Series" to { go("series") }, "Anime" to { go("anime") }, "Cancel" to {}); e.setOnEditorActionListener { _, _, _ -> s.close(); go(kind); true }; s.show()
+    val box=android.app.Dialog(this,R.style.Penumbra)
+    fun submit() {
+      val term=e.text.toString().trim()
+      if(term.isBlank()) { e.error="Enter a title"; return }
+      query=term
+      genre=""
+      box.dismiss()
+      if(screen=="discover") reload() else open("discover")
+    }
+    e.setSingleLine()
+    e.setSelection(e.text.length)
+    e.setOnEditorActionListener { _,action,event ->
+      if(action==EditorInfo.IME_ACTION_SEARCH || (event?.keyCode==KeyEvent.KEYCODE_ENTER && event.action==KeyEvent.ACTION_UP)) { submit(); true } else false
+    }
+    box.setContentView(row(this) {
+      setPadding(dp(10),dp(8),dp(10),dp(8))
+      addView(e,lp(0,dp(52),1f,r=dp(8)))
+      addView(pill("Search",main=true) { submit() })
+    })
+    box.window?.setGravity(android.view.Gravity.TOP)
+    box.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+    box.show()
+    box.window?.setLayout(FILL,WRAP)
+    e.requestFocus()
   }
   private fun discover(next: Boolean, focus: Boolean = false) {
     if (next) page++ else { page = 0; more = false; posters.set(emptyList()); empty.text = "Looking for something good"; empty.visibility = View.VISIBLE; title("Discover") }; busy = true; val k = listOf(kind, sort, genre, query)
@@ -144,10 +172,10 @@ class MainActivity : Activity() {
       if ((screen == "discover" && query.isEmpty() && state.isNotEmpty()) || (screen == "watched" && state != "seen")) { val i = posters.remove(id); if (posters.l.isNotEmpty()) land(i.coerceIn(0, posters.l.size - 1)) else reload(0); if (screen == "discover" && more && !busy && posters.l.size < 12) discover(true) } else { val i = posters.l.indexOf(x); posters.notifyItemChanged(i); land(i) }; if (screen == "watched") title("Watched", "${posters.l.count { it.optString("state") == "seen" }} seen") }
   }
   private fun details(x: JSONObject) { App.scope.launch {
-    val f = if (x.optString("about").isEmpty()) try { Core.full(x) } catch (_: Exception) { x } else x; val st = Seen.state(x.getString("id")); val s = Sheet(this@MainActivity, x.optString("title")); s.note((listOf(f.optString("years"), f.optString("length")) + f.optJSONArray("genres").words(3)).filter { it.isNotEmpty() && it != "null" }.joinToString(", "))
+    val f = if (x.optString("about").isEmpty() || x.optString("kind")=="series") try { Core.full(x) } catch (_: Exception) { x } else x; val st = Seen.state(x.getString("id")); val s = Sheet(this@MainActivity, x.optString("title")); s.note((listOf(f.optString("years"), f.optString("length")) + f.optJSONArray("genres").words(3)).filter { it.isNotEmpty() && it != "null" }.joinToString(", "))
     val r = f.optDouble("rating", 0.0); if (r > 0) s.note("${String.format(java.util.Locale.ROOT, "%.1f", r)} of 10 on ${if (x.optString("kind") == "anime") "AniList" else "IMDb"}", Ui.TEXT); if (x.optString("why").isNotEmpty()) s.note(x.optString("why"), Ui.FLARE); s.note(f.optString("about").let { if (it.length > 520) it.take(520).substringBeforeLast(' ') + " ..." else it }.ifEmpty { "No description yet." }, Ui.TEXT)
     val p = f.optJSONArray("people").words(4); if (p.isNotEmpty()) s.note((if (x.optString("kind") == "anime") "Made by " else "With ") + p.joinToString(", ")); val w = f.optJSONArray("watch"); if (w != null && w.length() > 0) s.note("Official: " + List(minOf(5, w.length())) { w.getJSONObject(it).optString("name") }.distinct().joinToString(", "))
-    s.buttons("Search torrents" to { searchIndex(x.optString("title")) }, (if (st == "seen") "Take off the list" else "I have seen it") to { mark(x, if (st == "seen") "" else "seen") }, *(if (st.isEmpty()) arrayOf<Pair<String, () -> Unit>>("Not for me" to { mark(x, "no") }) else emptyArray()), "Close" to {}).show()
+    s.buttons("Search torrents" to { searchIndex(x.optString("title"), f) }, (if (st == "seen") "Take off the list" else "I have seen it") to { mark(x, if (st == "seen") "" else "seen") }, *(if (st.isEmpty()) arrayOf<Pair<String, () -> Unit>>("Not for me" to { mark(x, "no") }) else emptyArray()), "Close" to {}).show()
   } }
 
   private fun forget(w: Watched) { Sheet(this, w.title).buttons("Remove from the list" to { History.remove(w.key); reload(0) }, "Cancel" to {}).show() }
@@ -158,14 +186,20 @@ class MainActivity : Activity() {
   private fun playUrl(u: String) { val name = Uri.decode(u.substringBefore('?').substringAfterLast('/')).ifBlank { u }; App.scope.launch { val n = Core.labels(listOf(name))[0]; start(PlayItem(u, u, name, n.title, n.sub)) } }
   private fun start(i: PlayItem) { Now.item = i; startActivity(Intent(this, PlayerActivity::class.java)) }
 
-  private fun torrent(src: String, index: Int? = null) {
+  private fun torrent(src: String, index: Int? = null,pick:JSONObject?=null) {
     var stop = false; val s = Sheet(this, "Opening torrent").note("Looking for people who share it"); s.buttons("Cancel" to { stop = true }); s.closed = { stop = true }; s.show()
     App.scope.launch {
       try {
         val o = withContext(Dispatchers.IO) { App.torrents.open(src) { stop } }; if (stop) return@launch; s.closed = null; s.close(); val names = Core.labels(o.files.map { it.name })
         val go = { f: TorrentFile -> val n = names[o.files.indexOf(f)]; App.scope.launch { try { val u = withContext(Dispatchers.IO) { App.torrents.stream(o, f, History.at("torrent:${o.hash}:${f.index}")) }; start(PlayItem("torrent:${o.hash}:${f.index}", u, f.name, n.title, n.sub, o.name, o, f.index)) } catch (e: Exception) { Sheet(this@MainActivity, "This film did not start").note(e.message ?: "").buttons("Close" to {}).show() } }; Unit }
-        val known = o.files.firstOrNull { it.index == index }
-        if (known != null) go(known) else if (o.files.size == 1) go(o.files[0]) else { lateinit var p: Sheet; p = Sheet(this@MainActivity, "Choose a video").choices(o.files.mapIndexed { i, f -> Item(names[i].title, listOf(names[i].sub, bytes(f.size)).filter { it.isNotEmpty() }.joinToString("  "), R.drawable.i_film) { p.close(); go(f) } }).show() }
+        val matched=if(pick==null) null else Core.episodeFiles(JSONArray(o.files.map {
+          JSONObject().put("path",it.path).put("index",it.index)
+        }),pick)
+        val preferred=matched?.optJSONArray("preferred")
+        val ids=if(preferred==null) emptyList() else List(preferred.length()) { preferred.getJSONObject(it).getInt("index") }
+        val wanted=index ?: matched?.optJSONObject("play")?.optInt("index")
+        val known = o.files.firstOrNull { it.index == wanted }
+        if (known != null) go(known) else if (o.files.size == 1 && pick==null) go(o.files[0]) else { lateinit var p: Sheet; p = Sheet(this@MainActivity, if(pick!=null && ids.isEmpty()) "No exact match · choose a video" else "Choose a video").choices(o.files.sortedBy { ids.indexOf(it.index).takeIf { i -> i>=0 } ?: Int.MAX_VALUE }.map { f -> val i=o.files.indexOf(f); Item(if(pick==null) names[i].title else f.name, listOf(if(f.index in ids) "Match" else "",if(pick==null) names[i].sub else f.path, bytes(f.size)).filter { it.isNotEmpty() }.joinToString("  "), R.drawable.i_film) { p.close(); go(f) } }).show() }
       } catch (e: Exception) { s.closed = null; s.close(); if (!stop) Sheet(this@MainActivity, "This torrent did not open").note(e.message ?: "").buttons("Close" to {}).show() }
     }
   }
@@ -178,7 +212,7 @@ class MainActivity : Activity() {
         else try { val fd = contentResolver.openFileDescriptor(u, "r")!!.detachFd(); val n = u.lastPathSegment?.substringAfterLast('/') ?: "Video"; start(PlayItem(u.toString(), "fd://$fd", n, n, "")) } catch (_: Exception) { toast("This video could not be opened") } }
   }
   private fun warm() { App.scope.launch(Dispatchers.IO) { App.torrents.warm() } }
-  private fun searchIndex(initial:String = "") {
+  private fun searchIndex(initial:String = "", media:JSONObject?=null) {
     val dialog = android.app.Dialog(this,R.style.Penumbra)
     val input = EditText(this).apply {
       setSingleLine()
@@ -213,7 +247,7 @@ class MainActivity : Activity() {
         val x=shown[i]
         val name=x.getString("name")
         val quality=Regex("(?i)(2160p|1080p|720p|480p|4K)").find(name)?.value?.uppercase()
-        val info=listOfNotNull(quality,bytes(x.optLong("size")),if(x.optInt("seeds")==1) "1 seed" else x.optInt("seeds").toString()+" seeds").joinToString("   ·   ")
+        val info=listOfNotNull(x.optString("coverage").takeIf { it.isNotBlank() },quality,bytes(x.optLong("size")),if(x.optInt("seeds")==1) "1 seed" else x.optInt("seeds").toString()+" seeds").joinToString("   ·   ")
         return col(this@MainActivity) {
           background=Ui.round(Ui.RAISE,dp(12).toFloat())
           setPadding(dp(14),dp(12),dp(14),dp(14))
@@ -227,19 +261,75 @@ class MainActivity : Activity() {
       shown=when(order) {
         1 -> results.sortedBy { it.optLong("size") }
         2 -> results.sortedByDescending { it.optLong("size") }
-        else -> results.sortedByDescending { it.optInt("seeds") }
+        else -> results.sortedWith(compareBy<JSONObject> { it.optInt("tier") }.thenByDescending { it.optInt("seeds") })
       }
       adapter.notifyDataSetChanged()
       resultList.setSelection(0)
     }
     fun clear() { pending?.cancel(); results=emptyList(); render() }
+    var season=0
+    var episode=0
+    val isSeries=media?.optString("kind") in listOf("series","anime")
+    val anime=media?.optString("kind")=="anime"
+    val guide=media?.optJSONArray("guide") ?: JSONArray()
+    val seasons=sortedMapOf<Int,MutableMap<Int,String>>()
+    for(i in 0 until guide.length()) {
+      val v=guide.getJSONObject(i)
+      seasons.getOrPut(v.getInt("season")) { sortedMapOf() }[v.getInt("episode")]=v.optString("title")
+    }
+    if(anime) {
+      val n=Regex("(?i)season\\s*(\\d+)").find(initial)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+      for(i in 1..(media?.optInt("episodes") ?: 0).coerceAtMost(5000)) seasons.getOrPut(n) { sortedMapOf() }[i]=""
+    }
+    val seasonButton=pill("Season ▾") {}
+    val episodeButton=pill("Episode ▾") {}
+    fun label(button:LinearLayout,value:String) {
+      button.contentDescription=value
+      (button.getChildAt(0) as android.widget.TextView).text=value
+    }
+    fun refreshPick() {
+      clear()
+      label(seasonButton,if(season==0) "Season ▾" else "Season $season ▾")
+      label(episodeButton,when { season==0 -> "Episode ▾"; episode==0 -> "Whole season ▾"; else -> "Episode $episode ▾" })
+      status.text=if(season==0) "Choose a source and tap Search" else if(episode==0) "Season $season · all episodes" else "Season $season · Episode $episode"
+    }
+    fun chooseNumber(isSeason:Boolean,chosen:(Int)->Unit) {
+      val entries=if(isSeason) seasons.keys.toList() else seasons[season]?.keys?.toList().orEmpty()
+      val title=if(isSeason) "Season" else "Episode"
+      val ids=if(entries.isEmpty()) (1..if(isSeason) 15 else 30).toList() else entries
+      val labels=listOf(if(isSeason) "Entire show" else "Whole season","Enter number…") + ids.map { n ->
+        val name=if(isSeason) "" else seasons[season]?.get(n).orEmpty()
+        "$title $n"+if(name.isBlank()) "" else " · $name"
+      }
+      android.app.AlertDialog.Builder(this).setTitle(title).setItems(labels.toTypedArray()) { _,i ->
+        when(i) {
+          0 -> chosen(0)
+          1 -> {
+            val field=EditText(this).apply { hint=title; inputType=InputType.TYPE_CLASS_NUMBER }
+            val prompt=android.app.AlertDialog.Builder(this).setTitle(title).setView(field).setPositiveButton("Apply",null).show()
+            prompt.getButton(-1).setOnClickListener {
+              val n=field.text.toString().toIntOrNull() ?: 0
+              if(n in 1..9999) { prompt.dismiss(); chosen(n) } else field.error="Enter 1 to 9999"
+            }
+          }
+          else -> chosen(ids[i-2])
+        }
+      }.show()
+    }
+    seasonButton.setOnClickListener { chooseNumber(true) { season=it; episode=0; refreshPick() } }
+    episodeButton.setOnClickListener {
+      if(season==0) season=seasons.keys.firstOrNull() ?: 1
+      refreshPick()
+      chooseNumber(false) { episode=it; refreshPick() }
+    }
+    var selected:JSONObject?=null
     resultList.setOnItemClickListener { _,_,i,_ ->
       val x=shown[i]
       Sheet(this,"Open torrent").note(x.getString("name"),Color.WHITE)
         .note(bytes(x.optLong("size"))+" · "+x.optInt("seeds")+" seeds · "+source)
         .buttons("Play" to {
           dialog.dismiss()
-          torrent("magnet:?xt=urn:btih:"+x.getString("hash")+"&dn="+Uri.encode(x.getString("name")))
+          torrent("magnet:?xt=urn:btih:"+x.getString("hash")+"&dn="+Uri.encode(x.getString("name")),pick=selected)
         },"Back to results" to {}).show()
     }
     val orders=listOf("Seeds","Smallest","Largest")
@@ -273,11 +363,16 @@ class MainActivity : Activity() {
       input.clearFocus()
       clear()
       status.text="Searching $source…"
+      if(source=="YTS" && (season>0 || isSeries)) { status.text="YTS only has films. Choose another source."; return }
+      val request=JSONObject().put("season",season).put("episode",episode).put("guide",guide)
+        .put("anime",anime).put("series",isSeries || season>0)
+      if(query==initial) request.put("id",media?.optString("id"))
+      selected=request.takeIf { season>0 }
       pending=App.scope.launch {
         try {
           val data=if(BuildConfig.DEBUG && query=="LayoutTest") org.json.JSONArray().apply {
             for(n in 1..25) put(JSONObject().put("name","Test.Feature.1994.2160p.BluRay.HEVC.10bit.HDR.Audio.Remastered.Extended.Edition.Part.$n").put("size",n*1000000000L).put("seeds",n))
-          } else Core.torrents(source,query)
+          } else Core.torrents(source,query,request)
           if(!dialog.isShowing || isDestroyed) return@launch
           results=List(data.length()) { data.getJSONObject(it) }
           render()
@@ -301,6 +396,10 @@ class MainActivity : Activity() {
         addView(provider,lp(0,dp(46),1f,r=dp(8)))
         addView(sort,lp(0,dp(46),1f))
       },lp(FILL,dp(54),l=dp(12),r=dp(12)))
+      if(media==null || (isSeries && media.optString("format")!="MOVIE")) addView(row(context) {
+        addView(seasonButton,lp(0,dp(46),1f,r=dp(8)))
+        addView(episodeButton,lp(0,dp(46),1f))
+      },lp(FILL,dp(50),l=dp(12),r=dp(12)))
       addView(status,lp(FILL,WRAP,l=dp(14),t=dp(4),b=dp(8),r=dp(12)))
       addView(resultList,lp(FILL,0,1f))
     }

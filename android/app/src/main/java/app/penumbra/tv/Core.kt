@@ -56,7 +56,8 @@ object Core {
     return names.map { cache[it] ?: Label(it, "", emptyList(), null, null) }
   }
   suspend fun mergeLists(local:JSONObject,source:JSONObject) = call("mergeLists",local,source) as JSONObject
-  suspend fun torrents(source:String, query:String) = call("torrentSearch",source,query) as JSONArray
+  suspend fun torrents(source:String, query:String, pick:JSONObject) = call("episodeSearch",source,query,pick) as JSONArray
+  suspend fun episodeFiles(files:JSONArray,pick:JSONObject) = call("episodeFiles",files,pick) as JSONObject
   suspend fun discover(o: JSONObject): JSONObject = call("discover", o) as JSONObject
   suspend fun full(i: JSONObject): JSONObject = call("full", i) as JSONObject
   suspend fun genres(): JSONObject = call("genres") as JSONObject
